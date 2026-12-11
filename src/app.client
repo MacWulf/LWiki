@@ -1,0 +1,353 @@
+'use strict';
+const main = document.querySelector('#content');
+const dialog = document.querySelector('#connection');
+const notice = document.querySelector('#notifications');
+const deviceUrl = 'http://127.0.0.1:5533';
+let relayWindow;
+const awaiting=new Map();
+let relayReady;
+window.addEventListener('message',event=>{
+  if(event.origin!==deviceUrl || event.source!==relayWindow)return;
+  if(event.data?.ready){relayReady?.();return;}
+  awaiting.get(event.data?.id)?.(event.data);
+});
+const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
+const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens'};
+let sequence = 0;
+let pairing = sessionStorage.getItem('lwiki.device');
+let work = null;
+const esc = value => String(value ?? '').replace(/[&<>"']/g,char=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[char]);
+const status = state => '<span class="state '+esc(state)+'">'+esc(codes[state] || state)+'</span>';
+const button = (label,action,style='') => '<button type="button" class="'+style+'" data-action="'+action+'">'+esc(label)+'</button>';
+const link = (label,href,style='') => '<a class="'+style+'" href="'+esc(href)+'">'+esc(label)+'</a>';
+const wikiPath = id => '#/wiki/'+id;
+const articlePath = a => wikiPath(a.wiki)+'/article/'+a.id;
+const empty = (title,details) => '<section class="empty stack"><h2>'+esc(title)+'</h2><p class="muted">'+esc(details)+'</p></section>';
+const field = (label,name,options='') => '<label>'+esc(label)+'<input name="'+esc(name)+'" '+options+'></label>';
+const heading = (title,description='',actions='') => '<header class="heading"><div><h1>'+esc(title)+'</h1>'+
+  (description?'<p>'+esc(description)+'</p>':'')+'</div><div class="actions">'+actions+'</div></header>';
+const rows = items => '<ul class="list">'+items.map(x=>'<li>'+x+'</li>').join('')+'</ul>';
+const wikiApi = (id,path='') => '/api/wikis/'+id+path;
+function tell(message) {
+  const p=document.createElement('p'); p.textContent=message;
+  notice.replaceChildren(p);
+  setTimeout(()=>{if (notice.firstChild===p) notice.replaceChildren();},6500);
+}
+async function api(url,body) {
+  const response = await fetch(url,body===undefined ? {} : { method:'POST',
+    headers:{'content-type':body instanceof ArrayBuffer ? 'application/zip' : 'application/json'},
+    body:body instanceof ArrayBuffer ? body : JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'A művelet nem sikerült.');
+  return result;
+}
+function openRelay() {
+  if(relayWindow && !relayWindow.closed) return Promise.resolve();
+  relayWindow=window.open(deviceUrl+'/', 'lwiki-device', 'popup,width=520,height=390');
+  if(!relayWindow) return Promise.reject(Error('Engedélyezd az LWiki helyi eszközablakának megnyitását.'));
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{relayReady=null;relayWindow=null;reject(Error('A helyi eszközablak nem válaszolt. Ellenőrizd az adaptert.'));},12000);
+    relayReady=()=>{clearTimeout(timer);relayReady=null;resolve();};
+  });
+}
+function device(path,code,body) {
+  if(!relayWindow || relayWindow.closed) return Promise.reject(Error('Az eszközablak bezárult. Csatlakozz újra.'));
+  return new Promise((resolve,reject)=>{
+    const id=crypto.randomUUID();
+    const timer=setTimeout(()=>{awaiting.delete(id);reject(Error('A helyi eszközadapter nem válaszolt.'));},path==='/run'?160000:8000);
+    awaiting.set(id,({ok,result})=>{
+      clearTimeout(timer);awaiting.delete(id);
+      if(ok)resolve(result);else reject(Error(result.error || 'Az eszközön a kérés meghiúsult.'));
+    });
+    relayWindow.postMessage({id,path,code,body},deviceUrl);
+  });
+}
+function setPair(code) {
+  pairing=code;
+  if (code) sessionStorage.setItem('lwiki.device',code);
+  else sessionStorage.removeItem('lwiki.device');
+}
+function route() {
+  const [path,query] = location.hash.slice(1).split('?');
+  return { parts:(path||'/').split('/').filter(Boolean),query:new URLSearchParams(query) };
+}
+function go(path) {
+  if (location.hash===path) render();
+  else location.hash=path;
+}
+function nav(wiki,current) {
+  const links = [['','Áttekintés'],['generation','Generálás'],['search','Keresés'],['graph','Fogalmi gráf'],
+    ['learning','Tanulás'],['sources','Források'],['export','Exportálás']];
+  const root=wikiPath(wiki.id);
+  return '<div class="crumb">'+link('Könyvtár','#/')+' <span>/</span> '+link(wiki.title,root)+'</div>'+
+    '<nav class="tabs" aria-label="Tudástár nézetei">'+links.map(([key,label])=>
+      '<a href="'+root+(key?'/'+key:'')+'"'+(key===current?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
+}
+function listArticles(articles) {
+  return rows(articles.map(a=>a.head?link(a.title,articlePath(a))+(a.done?' <span class="state completed">Elolvasva</span>':''):
+    '<span class="muted">'+esc(a.title)+' · készül</span>'));
+}
+function library(wikis) {
+  return heading('Könyvtár','Személyes tudástárak és tanulási útvonalak.',
+    link('Importálás','#/import','button')+link('Új tudástár','#/new','button primary'))+
+    (wikis.length?'<div class="grid">'+wikis.map(w=>'<article class="card"><div class="row between">'+status(w.status)+
+      '<span class="small muted">'+w.articles+' szócikk</span></div>'+link(w.title,wikiPath(w.id),'tile-name')+
+      '<p class="muted">'+esc(w.scope.slice(0,170))+'</p>'+link(w.status==='draft'?'Tervezés folytatása':'Megnyitás',wikiPath(w.id))+'</article>').join('')+'</div>':
+      empty('Az első tudástárad','Indíts új témát, vagy importálj egy meglévő tudástárat.'));
+}
+function newWiki() {
+  return heading('Mit szeretnél megtanulni?','A tanulási cél és az előismeret alapján készül el a tudástár terve.')+
+    '<form data-form="new" class="surface narrow stack">'+field('Téma','title','required maxlength="140" placeholder="Például kisméretű neurális hálók"')+
+    '<label>Mit szeretnél elérni?<textarea name="scope" required maxlength="8000" placeholder="Cél, érdeklődési terület, kizárások"></textarea></label>'+
+    field('Előismeret','level','maxlength="500" placeholder="Amit már tudok a témáról"')+
+    '<label>Tudástár nyelve<select name="locale"><option value="hu">Magyar</option><option value="en">English</option></select></label>'+
+    '<div class="actions"><button class="primary">Tudástárterv létrehozása</button></div></form>';
+}
+function draft(wiki,jobs) {
+  const existing = wiki.plan || { overview:'',items:[] };
+  const failed = jobs.find(j=>j.kind==='plan'&&j.status==='failed');
+  const list = existing.items.map((row,i)=>'<li><h3>'+esc(row.title)+'</h3><p>'+esc(row.objective)+'</p>'+
+    (row.prerequisiteIndices.length?'<p>Előfeltétel · '+row.prerequisiteIndices.map(index=>esc(existing.items[index]?.title)).join(', ')+'</p>':'')+'</li>').join('');
+  return heading('Új wiki megtervezése',wiki.scope,button('AI-terv futtatása','run','primary'))+
+    '<div class="details-grid"><section class="surface stack"><h2>Tervezési beszélgetés</h2><p>'+esc(wiki.title)+'</p>'+
+    '<p class="muted">Előismeret · '+esc(wiki.level||'nincs megadva')+'</p>'+
+    (failed?'<p class="error">'+esc(failed.error)+'</p>'+button('Tervezés újrapróbálása','retry:'+failed.id):'')+
+    (existing.overview?'<p>'+esc(existing.overview)+'</p>':'<p class="muted">A terv az AI-feladat befejezésekor jelenik meg. Már ismert témákat a jobb oldalon is megadhatsz.</p>')+
+    '</section><section class="surface stack"><h2>Szócikkterv</h2>'+
+    (list?'<ol class="list">'+list+'</ol>':'')+
+    '<form class="stack" data-form="plan"><label>Tervezett szócikkek<textarea name="outline" maxlength="12000" required placeholder="Soronként egy cím. A cél a | jel után adható meg.">'+
+    esc(existing.items.map(row=>row.title+' | '+row.objective).join('\n'))+
+    '</textarea></label><div class="actions"><button name="intent" value="save">Terv mentése</button>'+
+    '<button name="intent" value="approve" class="primary">Jóváhagyás</button></div></form></section></div>';
+}
+function monitor(wiki,articles,jobs) {
+  const done=articles.filter(a=>a.head).length;
+  return heading('Tudásbázis generálása',wiki.title,button('Feldolgozás ezen az eszközön','run','primary')+
+    (work?.id===wiki.id?button('Leállítás','stop'):'')+button('Frissítés','reload'))+
+    '<section class="surface stack"><div class="row between"><h2>Előrehaladás</h2><span>'+done+' / '+articles.length+' szócikk</span></div>'+
+    '<progress aria-label="Elkészült szócikkek" class="progress" max="'+Math.max(1,articles.length)+'" value="'+done+'"></progress>'+
+    '<p class="muted">'+(work?.id===wiki.id?'A böngésző ezen az eszközön dolgozza fel a várakozó feladatokat.':
+      pairing?'Az eszköz csatlakoztatva. A feldolgozás a fenti gombbal indítható.':'Csatlakoztasd a helyi AI-eszközt a várakozó feladatok feldolgozásához.')+'</p>'+
+    rows(jobs.map(j=>'<div class="row between"><strong>'+esc(articles.find(a=>a.id===j.article)?.title||kinds[j.kind])+
+      '</strong>'+status(j.status)+'</div>'+(j.error?'<p class="error">'+esc(j.error)+'</p>':'')+
+      (j.status==='failed'?button('Újrapróbálás','retry:'+j.id):'')+
+      (j.result?'<p>'+esc(JSON.parse(j.result).answer)+'</p>':'')))+'</section>';
+}
+function overview(w,articles) {
+  const current=articles.find(a=>a.head&&!a.done)||articles.find(a=>a.head);
+  return heading(w.title,w.scope,(current?link('Olvasás folytatása',articlePath(current),'button primary'):
+    link('Generálás',wikiPath(w.id)+'/generation','button primary')))+
+    '<div class="details-grid"><section class="surface stack"><h2>Szócikkjegyzék</h2>'+listArticles(articles)+'</section>'+
+    '<section class="surface stack"><h2>Tanulási út</h2><p class="muted">'+articles.filter(a=>a.done).length+' / '+articles.length+' elolvasva</p>'+
+    link('Tanulási útvonal megnyitása',wikiPath(w.id)+'/learning')+
+    link('Asszisztens',wikiPath(w.id)+'/assistant')+button('Tudástár törlése','remove','danger')+'</section></div>';
+}
+function reader(wiki,articles,detail) {
+  const {article,content,version,versions}=detail;
+  const sectionList=content.sections.map(s=>'<section id="'+esc(s.anchor)+'"><h2>'+esc(s.heading)+'</h2>'+s.html+'</section>').join('');
+  const sources=content.sources?.length?'<section id="article-sources"><h2>Források</h2>'+rows(content.sources.map(s=>link(s.title,s.url)))+'</section>':'';
+  const ex=content.exercises?.length?'<section><h2>Gyakorlat</h2>'+content.exercises.map(e=>
+    '<details><summary>'+esc(e.question)+'</summary>'+e.html+'</details>').join('')+'</section>':'';
+  return '<div class="split"><aside class="rail" aria-label="Szócikkjegyzék"><details open><summary>Szócikkek</summary>'+
+    articles.map(a=>a.head?'<a '+(a.id===article.id?'aria-current="page" ':'')+'href="'+articlePath(a)+'">'+esc(a.title)+'</a>':'<p class="small muted">'+esc(a.title)+'</p>').join('')+
+    '</details></aside><article class="reader"><div class="row between"><span class="muted small">Szócikk</span><div class="actions">'+
+    button(articles.find(a=>a.id===article.id)?.mark?'Könyvjelző törlése':'Könyvjelző','mark:'+article.id)+
+    button(articles.find(a=>a.id===article.id)?.done?'Olvasott jelölés törlése':'Elolvastam','done:'+article.id)+
+    '</div></div><h1>'+esc(article.title)+'</h1>'+(content.summary?'<p class="lead">'+esc(content.summary)+'</p>':'')+
+    (content.html||sectionList)+ex+sources+'</article><aside class="rail" aria-label="Tartalom és műveletek">'+
+    '<h3>Az oldalon</h3>'+content.sections.map(s=>button(s.heading,'jump:'+s.anchor,'quiet')).join('')+
+    (sources?button('Források','jump:article-sources','quiet'):'')+
+    link('Asszisztens',wikiPath(wiki.id)+'/assistant?article='+article.id,'button')+
+    '<details><summary>Szócikkverziók</summary>'+versions.map((v,i)=>link('Verzió '+(versions.length-i)+' · '+v.created,articlePath(article)+'?version='+v.id)).join('')+'</details>'+
+    (article.head!==version?button('Verzió visszaállítása','restore:'+article.id+':'+version):'')+
+    button('AI-ellenőrzés és frissítés','refresh:'+article.id)+'</aside></div>';
+}
+function assistant(wiki,jobs,article) {
+  const visible=jobs.filter(j=>j.kind==='ask');
+  return heading('Asszisztens','Kérdezz a tudástár tartalmáról.',button('AI-feladatok futtatása','run','primary'))+
+    '<div class="surface narrow stack">'+rows(visible.map(job=>'<div class="row">'+status(job.status)+'</div>'+
+      (job.result?'<p>'+esc(JSON.parse(job.result).answer)+'</p>'+rows(JSON.parse(job.result).sources.map(s=>link(s.title,s.url))):
+        job.error?'<p class="error">'+esc(job.error)+'</p>':'')))+
+    '<form class="stack" data-form="ask"><input type="hidden" name="article" value="'+esc(article)+'">'+
+    field('Kérdés','question','maxlength="1600" required')+'<div><button class="primary">Kérdés hozzáadása</button></div></form></div>';
+}
+async function searchView(query,id) {
+  const q = query.get('q') || '';
+  const found = q ? await api('/api/search?q='+encodeURIComponent(q)+(id?'&wiki='+id:'')) : [];
+  return heading('Keresés')+'<form class="surface narrow row" data-form="search">'+field('Kulcsszó','q','required maxlength="240" value="'+esc(q)+'"')+
+    '<button class="primary">Keresés</button></form><section class="surface stack">'+
+    (q?(found.length?rows(found.map(a=>link(a.title,articlePath(a))+' <span class="muted small">'+esc(a.wikiTitle)+'</span><p>'+esc(a.excerpt)+'</p>')):'Nincs találat.'):'Adj meg egy kifejezést.')+'</section>';
+}
+async function wikiView(path,query) {
+  const [_,id,part,articleId]=path;
+  const {wiki,articles,jobs}=await api(wikiApi(id));
+  let content;
+  switch(part) {
+    case 'generation': content=monitor(wiki,articles,jobs);break;
+    case 'article': content=reader(wiki,articles,await api(wikiApi(id,'/articles/'+articleId)+(query.get('version')?'?version='+encodeURIComponent(query.get('version')):'')));break;
+    case 'search': content=await searchView(query,id);break;
+    case 'assistant': content=assistant(wiki,jobs,query.get('article'));break;
+    case 'sources': {
+      const sources=await api(wikiApi(id,'/sources'));
+      content=heading('Forrásjegyzék')+(sources.length?'<section class="surface">'+rows(sources.map(s=>link(s.title,s.url)))+'</section>':
+        empty('Még nincs forrás','A generált szócikkek ellenőrizhető hivatkozásai itt jelennek meg.'));break;
+    }
+    case 'graph': content=heading('Fogalmi gráf','Előfeltételek és az egymásra épülő szócikkek.')+'<section class="surface">'+rows(articles.map(a=>{
+      const deps=JSON.parse(a.requires).map(x=>articles.find(item=>item.id===x)).filter(Boolean);
+      return (a.head?link(a.title,articlePath(a)):esc(a.title))+'<p>'+ (deps.length?deps.map(d=>d.head?link(d.title,articlePath(d)):esc(d.title)).join(', '):'Alapfogalom')+'</p>';
+    }))+'</section>';break;
+    case 'learning': content=heading('Tanulási útvonal','Haladj az előfeltételeket követve, majd ellenőrizd a megértésedet.')+
+      '<section class="surface">'+listArticles(articles)+'</section>';break;
+    case 'export': content=heading('Wiki exportálása')+'<section class="surface actions">'+
+      ['crate','html','markdown'].map((f,i)=>link(['RO-Crate ZIP','HTML ZIP','Markdown ZIP'][i],wikiApi(id,'/export?format='+f),'button')).join('')+'</section>';break;
+    default: content=wiki.status==='draft'?draft(wiki,jobs):overview(wiki,articles);
+  }
+  return nav(wiki,part||'')+content;
+}
+async function render() {
+  const request = ++sequence;
+  const {parts,query}=route();
+  let view;
+  try {
+    switch(parts[0]) {
+      case 'wiki': view=await wikiView(parts,query);break;
+      case 'new': view=newWiki();break;
+      case 'search': view=await searchView(query,null);break;
+      case 'bookmarks': {
+        const items=await api('/api/bookmarks');
+        view=heading('Könyvjelzők')+(items.length?'<div class="surface">'+rows(items.map(a=>link(a.title,articlePath(a))+
+          '<p>'+esc(a.wikiTitle)+'</p>'))+'</div>':empty('Még nincs könyvjelző','Szócikk olvasása közben elmentheted a későbbi visszatéréshez.'));break;
+      }
+      case 'import': view=heading('Importálás új wikiként','LWiki RO-Crate, HTML vagy Markdown ZIP-csomag.')+
+        '<form class="surface narrow stack" data-form="import">'+field('Név a dokumentumimporthoz','title','maxlength="140" placeholder="Importált tudástár"')+
+        field('ZIP-csomag','archive','type="file" accept=".zip,application/zip" required')+
+        '<div><button class="primary">Importálás</button></div></form>';break;
+      case 'settings': view=heading('Beállítások')+'<section class="surface narrow stack"><h2>AI-eszköz</h2><p>'+
+        (pairing?'Az eszköz ehhez a böngészőlaphoz van párosítva.':'Az AI-műveletekhez ezen az eszközön futó adapter csatlakozik.')+
+        '</p><p>Modell · GPT-6 Luna</p><div class="actions">'+button('Csatlakoztatás','pair','primary')+
+        (pairing?button('Leválasztás','unpair'):'')+'</div></section>';break;
+      default:view=library(await api('/api/wikis'));
+    }
+  } catch(error) { view=empty('A nézet nem tölthető be',error.message)+button('Újrapróbálás','reload'); }
+  if (request===sequence) main.innerHTML=view;
+}
+function connect() {
+  dialog.querySelector('form').reset();
+  dialog.querySelector('#connect-status').textContent='';
+  dialog.showModal();
+}
+async function run(id) {
+  if (work) { tell('Már fut feldolgozás ezen a böngészőlapon.');return; }
+  if (!pairing || !relayWindow || relayWindow.closed) { connect();return; }
+  const code=pairing;
+  await device('/health',code,{});
+  const state={id,stop:false,executed:0};
+  work=state;
+  render();
+  try {
+    async function slot() {
+      while(!state.stop) {
+        const j=await api(wikiApi(id,'/jobs/claim'),{});
+        if (!j) return;
+        try {
+          const outcome=await device('/run',code,j.request);
+          await api(wikiApi(id,'/jobs/'+j.id+'/complete'),{ lease:j.lease,...outcome });
+          state.executed++;
+        } catch(error) {
+          await api(wikiApi(id,'/jobs/'+j.id+'/fail'),{ lease:j.lease,error:error.message.slice(0,950) }).catch(()=>{});
+          if (error.message.includes('eszközadapter')) state.stop=true;
+        }
+        if (route().parts[1]===id) render();
+      }
+    }
+    await Promise.all([slot(),slot(),slot()]);
+    if (!state.stop && state.executed) await slot();
+    tell(state.executed ? 'Elkészült feladatok · '+state.executed : 'Nincs futtatható vagy sikeresen befejezett feladat.');
+  } finally { work=null;if(route().parts[1]===id) render(); }
+}
+
+document.addEventListener('submit',async event=>{
+  const form=event.target;
+  const type=form.dataset.form;
+  if (form===dialog.querySelector('form')) {
+    if (event.submitter?.value!=='connect') return;
+    event.preventDefault();
+    const code=new FormData(form).get('code').trim();
+    const message=dialog.querySelector('#connect-status');
+    event.submitter.disabled=true;message.textContent='Kapcsolódás…';
+    try {
+      await openRelay();
+      await device('/health',code,{});
+      setPair(code);dialog.close();tell('AI-eszköz csatlakoztatva.');render();
+    } catch (error) { message.textContent=error.message; }
+    finally { event.submitter.disabled=false; }
+    return;
+  }
+  if (!type && form.id!=='search') return;
+  event.preventDefault();
+  const values=Object.fromEntries(new FormData(form));
+  const {parts}=route(), id=parts[1];
+  if (event.submitter) event.submitter.disabled=true;
+  try {
+    if (form.id==='search'||type==='search') {
+      go((type==='search'&&id?wikiPath(id):'#')+'/search?q='+encodeURIComponent(values.q));return;
+    }
+    if (type==='new') {
+      const result=await api('/api/wikis',values);go(wikiPath(result.id));return;
+    }
+    if (type==='plan') {
+      const {wiki}=await api(wikiApi(id));
+      const original=wiki.plan?.items||[];
+      const items=values.outline.split('\n').map(line=>line.trim()).filter(Boolean).map(line=>{
+        const [title,...parts]=line.split('|');
+        return {title:title.trim(),objective:parts.join('|').trim()||title.trim(),prerequisiteIndices:[]};
+      });
+      if (items.map(a=>a.title).join('\n')===original.map(a=>a.title).join('\n')) {
+        items.forEach((value,i)=>value.prerequisiteIndices=original[i].prerequisiteIndices);
+      }
+      const approve=event.submitter.value==='approve';
+      await api(wikiApi(id,'/plan'),{ plan:{ overview:wiki.plan?.overview||'A felhasználó által megadott terv.',items },approve });
+      if (approve) go(wikiPath(id)+'/generation');else render();
+    }
+    if (type==='ask') {await api(wikiApi(id,'/ask'),values);render();}
+    if (type==='import') {
+      if (values.archive.size>24*1024*1024) throw Error('A csomag legfeljebb 24 MB lehet.');
+      const result=await api('/api/import?title='+encodeURIComponent(values.title),await values.archive.arrayBuffer());
+      go(wikiPath(result.id));
+    }
+  } catch(error) { tell(error.message); }
+  finally { if(event.submitter) event.submitter.disabled=false; }
+});
+document.addEventListener('click',async event=>{
+  const button=event.target.closest('button[data-action]');
+  if(!button) return;
+  const [action,target,version]=button.dataset.action.split(':');
+  const {parts}=route();const id=parts[1];
+  try {
+    if(action==='pair') return connect();
+    if(action==='unpair'){setPair(null);return render();}
+    if(action==='run') return await run(id);
+    if(action==='stop'){if(work) work.stop=true;return tell('A futó hívások után megáll.');}
+    if(action==='reload') return render();
+    if(action==='jump') return document.getElementById(target)?.scrollIntoView();
+    if(action==='retry') await api(wikiApi(id,'/jobs/'+target+'/retry'),{});
+    if(action==='remove'){
+      if(!confirm('Törlöd ezt a tudástárat a könyvtárból?'))return;
+      await api(wikiApi(id,'/remove'),{confirm:true});return go('#/');
+    }
+    if(action==='refresh') await api(wikiApi(id,'/articles/'+target+'/refresh'),{});
+    if(action==='restore') {
+      await api(wikiApi(id,'/articles/'+target+'/restore'),{version});
+      return go(wikiPath(id)+'/article/'+target);
+    }
+    if(action==='mark'||action==='done'){
+      const {articles}=await api(wikiApi(id));
+      const row=articles.find(a=>a.id===target);
+      await api(wikiApi(id,'/articles/'+target+'/learning'),{field:action,value:!row[action]});
+    }
+    render();
+  } catch(error) { tell(error.message); }
+});
+addEventListener('hashchange',()=>{render();main.focus();});
+document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();main.focus();});
+render();

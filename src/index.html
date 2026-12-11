@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LWiki · Személyes tudástár</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Ugrás a tartalomra</a>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="#/" aria-label="LWiki könyvtár"><span aria-hidden="true">L</span>LWiki</a>
+      <nav aria-label="Globális navigáció"><a href="#/">Könyvtár</a><a href="#/bookmarks">Könyvjelzők</a></nav>
+      <form class="top-search" id="search" role="search">
+        <label class="sr" for="top-query">Keresés a tudástárakban</label>
+        <input id="top-query" name="q" type="search" placeholder="Keresés a tudástárakban" maxlength="240" required>
+        <button type="submit" class="icon" aria-label="Keresés">⌕</button>
+      </form>
+      <a class="settings" href="#/settings" aria-label="Beállítások">Beállítások</a>
+    </div>
+  </header>
+  <main id="content" tabindex="-1"><p>Betöltés…</p></main>
+  <div id="notifications" class="notifications" role="status" aria-live="polite"></div>
+  <dialog id="connection"><form method="dialog" class="dialog-body">
+    <div class="row"><h2>AI-eszköz csatlakoztatása</h2><button value="close" class="quiet" aria-label="Bezárás">✕</button></div>
+    <p>Indítsd el az LWiki AI-adaptert ezen az eszközön, és add meg a párosítási kódot. Hagyd nyitva a csatlakozó ablakot a feladatok közben.</p>
+    <label>Párosítási kód<input name="code" autocomplete="off" spellcheck="false" required></label>
+    <p class="muted" id="connect-status"></p>
+    <button value="connect" class="primary">Csatlakoztatás</button>
+  </form></dialog>
+</body>
+</html>

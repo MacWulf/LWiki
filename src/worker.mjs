@@ -1,0 +1,107 @@
+import { store } from './store.mjs';
+import { check, escape, hash, json, markdown, sanitize, string } from './content.mjs';
+import { exportWiki,readArchive } from './archive.mjs';
+import page from './index.html';
+import css from './style.css';
+import client from './app.client';
+
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:5532; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+function asset(body,type) {
+  return new Response(body,{headers:{ 'content-type':type+'; charset=utf-8','cache-control':'no-store',
+    'content-security-policy':policy,'referrer-policy':'no-referrer','x-content-type-options':'nosniff' }});
+}
+async function requestJson(request) {
+  const raw = await request.text();
+  check(raw.length <= 600000,'Túl nagy kérés.',413);
+  try { return JSON.parse(raw); } catch { check(false,'Érvénytelen JSON-kérés.'); }
+}
+function formatArticle(detail, articles) {
+  const titles = new Map(articles.filter(a=>a.head).map(a=>[a.title.toLowerCase(),a.id]));
+  function render(text) {
+    const links = [];
+    const source = text.replace(/\[\[([^\[\]\n]{1,140})\]\]/g,(_match,title)=>{
+      const key = 'Lwikilink' + links.length + 'end';
+      links.push({ key,title,id:titles.get(title.toLowerCase()) });
+      return key;
+    });
+    let html = markdown(source);
+    for (const link of links) html = html.replace(link.key, () => link.id ?
+      '<a href="#/wiki/' + detail.article.wiki + '/article/' + link.id + '">' + escape(link.title) + '</a>' : escape(link.title));
+    return html;
+  }
+  const {content} = detail;
+  return { ...detail, content:{ ...content, html:content.html ? sanitize(content.html) : null,
+    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body),anchor:'section-'+(i+1) })),
+    exercises:(content.exercises ?? []).map(e=>({question:e.question,html:render(e.answer)})) } };
+}
+
+async function api(request,url,data) {
+  const [,,collection,id,sub,child,action] = url.pathname.split('/');
+  const read = request.method === 'GET';
+  if (!read) {
+    check(request.method === 'POST','Nem támogatott művelet.',405);
+    check(request.headers.get('origin') === url.origin,'A kérés eredete érvénytelen.',403);
+  }
+  if (collection === 'search' && read) return json(await data.search(url.searchParams.get('q')?.slice(0,240) ?? '',url.searchParams.get('wiki')));
+  if (collection === 'bookmarks' && read) return json(await data.bookmarks());
+  if (collection === 'import' && !read) {
+    check(Number(request.headers.get('content-length')) <= 24*1024*1024,'Túl nagy csomag.',413);
+    const result = readArchive(new Uint8Array(await request.arrayBuffer()),url.searchParams.get('title') || 'Importált tudástár');
+    return json({ id:await data.importWiki(result.wiki,result.entries) },201);
+  }
+  check(collection === 'wikis','Az oldal nem található.',404);
+  if (!id) {
+    if (read) return json(await data.list());
+    const body = await requestJson(request);
+    return json({ id:await data.create({ title:string(body.title,140),scope:string(body.scope,8000),
+      level:string(body.level ?? '',500,0),locale:body.locale==='en'?'en':'hu' }) },201);
+  }
+  const wiki = await data.owned(id);
+  if (!sub && read) return json(await data.detail(wiki));
+  if (sub === 'export' && read) {
+    const format = url.searchParams.get('format');
+    check(['crate','html','markdown'].includes(format),'Ismeretlen exportformátum.');
+    const bytes=await exportWiki(data,wiki,format);
+    return new Response(bytes,{headers:{'content-type':'application/zip',
+      'content-disposition':'attachment; filename="lwiki-'+format+'.zip"','cache-control':'no-store'}});
+  }
+  if (sub === 'sources' && read) return json(await data.sources(wiki));
+  if (sub === 'articles' && child && read) {
+    const detail = await data.article(wiki,child,url.searchParams.get('version'));
+    return json(formatArticle(detail,await data.articleRows(wiki.id)));
+  }
+  check(!read,'Az oldal nem található.',404);
+  const body = await requestJson(request);
+  if (sub === 'plan') await data.updatePlan(wiki,body.plan,body.approve === true);
+  else if (sub === 'remove') {
+    check(body.confirm === true,'Erősítsd meg a törlést.');
+    await data.remove(wiki);
+  } else if (sub === 'jobs' && child === 'claim') return json(await data.claim(wiki));
+  else if (sub === 'jobs' && child && action === 'complete') await data.complete(wiki,child,body);
+  else if (sub === 'jobs' && child && action === 'fail') await data.fail(wiki,child,string(body.lease,80),string(body.error,1000));
+  else if (sub === 'jobs' && child && action === 'retry') await data.retry(wiki,child);
+  else if (sub === 'ask') await data.ask(wiki,body.article || null,string(body.question,1600));
+  else if (sub === 'articles' && child && action === 'refresh') await data.queueArticle(wiki,child);
+  else if (sub === 'articles' && child && action === 'restore') await data.rollback(wiki,child,string(body.version,80));
+  else if (sub === 'articles' && child && action === 'learning') await data.learning(wiki,child,body.field,body.value === true);
+  else check(false,'Az oldal nem található.',404);
+  return json({ ok:true });
+}
+
+export default {
+  async fetch(request,env) {
+    const identity = env.LWIKI_DEV_OWNER || request.headers.get('oai-authenticated-user-id');
+    if (!identity) return json({error:'Jelentkezz be a privát tudástárhoz.'},401);
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === '/style.css') return asset(css,'text/css');
+      if (url.pathname === '/app.js') return asset(client,'text/javascript');
+      if (url.pathname === '/') return asset(page,'text/html');
+      if (url.pathname.startsWith('/api/')) return await api(request,url,store(env,await hash(identity)));
+      return json({error:'Az oldal nem található.'},404);
+    } catch (error) {
+      if (!error.status) console.error('lwiki.request',error.name,error.message?.slice(0,200));
+      return json({error:error.status ? error.message : 'A művelet nem sikerült. Próbáld újra.'},error.status || 500);
+    }
+  }
+};
