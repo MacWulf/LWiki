@@ -1,5 +1,6 @@
 import { check, hash, plainText, markdown } from './content.mjs';
 import { method, model, normalize, task } from './provider.mjs';
+import { conceptLinks, numericFeedback, storedExercises } from './study.mjs';
 const uuid = () => crypto.randomUUID();
 const current = () => Math.floor(Date.now() / 1000);
 
@@ -10,9 +11,9 @@ export function store(env, owner) {
   const first = (sql, ...args) => stmt(sql, ...args).first();
   const run = (sql, ...args) => stmt(sql, ...args).run();
   const batch = (statements) => DB.batch(statements);
-  const queue = (wiki, kind, input, article = null) => stmt(
+  const queue = (wiki, kind, input, article = null, jobId = uuid()) => stmt(
     'INSERT INTO job (id,wiki,article,kind,input) VALUES (?,?,?,?,?)',
-    uuid(),wiki,article,kind,JSON.stringify(input)
+    jobId,wiki,article,kind,JSON.stringify(input)
   );
   const articleRows = (id) => all(
     'SELECT a.*,COALESCE(l.mark,0) AS mark,COALESCE(l.done,0) AS done FROM article a LEFT JOIN learning l ON l.article=a.id AND l.owner=? WHERE a.wiki=? ORDER BY a.pos',
@@ -62,7 +63,15 @@ export function store(env, owner) {
       return {
         wiki: { ...wiki, plan: wiki.plan ? JSON.parse(wiki.plan) : null, owner: undefined },
         articles: await articleRows(wiki.id),
-        jobs: await all('SELECT id,article,kind,status,attempt,error,result,created,expires FROM job WHERE wiki=? ORDER BY created,rowid',wiki.id),
+        jobs: (await all("SELECT id,article,kind,status,attempt,error,result,created,expires, CASE WHEN kind IN ('ask','edit','assess') THEN input END AS input FROM job WHERE wiki=? ORDER BY created,rowid",wiki.id))
+          .map(({input,...job})=>{
+            if (!input) return job;
+            const data=JSON.parse(input);
+            return {...job,message:job.kind==='assess'?data.answer:data.question??data.instruction,
+              context:data.contextArticle,revision:data.contextVersion,exercise:data.exercise,assisted:data.assisted};
+          }),
+        positions: await all('SELECT mode,article,version,point FROM study_position WHERE owner=? AND wiki=?',owner,wiki.id),
+        confidence: await all('SELECT article,level FROM study_confidence WHERE owner=? AND wiki=?',owner,wiki.id),
       };
     },
     async updatePlan(wiki, plan, approval) {
@@ -92,12 +101,12 @@ export function store(env, owner) {
       const row = await first('SELECT id FROM article WHERE id=?',ids[0]);
       check(row, 'A terv jóváhagyása ütközött. Frissítsd az oldalt.', 409);
     },
-    async claim(wiki) {
+    async claim(wiki,jobId=null) {
       const rows = await all(
         `WITH candidate AS (
           SELECT j.id FROM job j
           LEFT JOIN article a ON a.id=j.article
-          WHERE j.wiki=? AND (j.status='queued' OR (j.status='running' AND j.expires<?))
+          WHERE j.wiki=? AND (? IS NULL OR j.id=?) AND (j.status='queued' OR (j.status='running' AND j.expires<?))
           AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(a.requires,'[]')) p
             LEFT JOIN article d ON d.id=p.value WHERE d.head IS NULL)
           ORDER BY j.created,j.rowid LIMIT 1
@@ -105,18 +114,27 @@ export function store(env, owner) {
         UPDATE job SET status='running', attempt=attempt+1, lease=?, expires=?, error=NULL
         WHERE id=(SELECT id FROM candidate)
         RETURNING id,kind,input,lease,expires`,
-        wiki.id,current(),uuid(),current()+180
+        wiki.id,jobId,jobId,current(),uuid(),current()+180
       );
       const job = rows[0];
       if (!job) return null;
       const input = JSON.parse(job.input);
       if (job.kind !== 'plan') {
-        input.availableArticles = (await articleRows(wiki.id)).filter(a => a.head).map(a => a.title);
-        if (input.contextArticle) {
-          const context = await wikiArticle(wiki.id,input.contextArticle);
-          if (context.head) {
-            const rev = await first('SELECT digest FROM revision WHERE id=?',context.head);
-            input.context = await bodyFor(rev.digest);
+        if (job.kind==='ask' || job.kind==='edit') {
+          const earlier=await all("SELECT input,result FROM job WHERE wiki=? AND kind='ask' AND status='completed' " +
+            "AND rowid<(SELECT rowid FROM job WHERE id=?) ORDER BY rowid DESC LIMIT 4",wiki.id,job.id);
+          input.conversation=earlier.reverse().map(row=>({question:JSON.parse(row.input).question,
+            answer:JSON.parse(row.result).answer.slice(0,2500)}));
+        }
+        if (job.kind !== 'assess') {
+          input.availableArticles = (await articleRows(wiki.id)).filter(a => a.head).map(a => a.title);
+          if (input.contextArticle) {
+            const context = await wikiArticle(wiki.id,input.contextArticle);
+            const version=input.contextVersion||context.head;
+            if (version) {
+              const rev = await first('SELECT digest FROM revision WHERE id=? AND article=?',version,context.id);
+              if (rev) input.context = await bodyFor(rev.digest);
+            }
           }
         }
       }
@@ -127,15 +145,23 @@ export function store(env, owner) {
         wiki.id,id,result.lease,current());
       check(job, 'A feladat már lezárult, vagy a foglalása lejárt.', 409);
       check(result.model === model, 'A válasz nem a kiválasztott modelltől érkezett.');
-      const content = normalize(job.kind,result.response,Array.isArray(result.citations) ? result.citations.slice(0,100) : []);
+      const input=JSON.parse(job.input);
+      const base=job.kind==='edit'?input.contextVersion:null;
+      const evidence=Array.isArray(result.citations)?result.citations.slice(0,100):[];
+      if (input.contextVersion && (base||job.kind==='ask')) {
+        const {content}=await this.article(wiki,input.contextArticle,input.contextVersion);
+        evidence.push(...(content.sources??[]).map(source=>source.url));
+      }
+      const content = normalize(job.kind==='edit'?'article':job.kind,result.response,evidence);
       const receipt = uuid();
       const guard = "EXISTS (SELECT 1 FROM job WHERE id=? AND status='completed' AND lease=?)";
-      const statements = [stmt("UPDATE job SET status='completed',lease=?,expires=NULL,result=? WHERE id=? AND status='running' AND lease=? AND expires>=?",
-        receipt,job.kind === 'ask' ? JSON.stringify(content) : null,id,result.lease,current())];
+      const history=job.kind==='edit'?{version:receipt,previous:base}:['ask','assess'].includes(job.kind)?content:null;
+      const statements = [stmt("UPDATE job SET status='completed',lease=?,expires=NULL,result=? WHERE id=? AND status='running' AND lease=? AND expires>=? AND (? IS NULL OR EXISTS (SELECT 1 FROM article WHERE article.id=job.article AND article.head=?))",
+        receipt,history?JSON.stringify(history):null,id,result.lease,current(),base,base)];
       if (job.kind === 'plan') {
         statements.push(stmt("UPDATE wiki SET plan=? WHERE id=? AND status='draft' AND " + guard,JSON.stringify(content),wiki.id,id,receipt));
       }
-      if (job.kind === 'article') {
+      if (job.kind === 'article' || job.kind === 'edit') {
         const digest = await putBody(content);
         const article = await wikiArticle(wiki.id,job.article);
         statements.push(
@@ -146,7 +172,7 @@ export function store(env, owner) {
         );
       }
       const [updated] = await batch(statements);
-      check(updated.meta.changes, 'A feladat közben lejárt vagy már lezárult.', 409);
+      check(updated.meta.changes, base?'A szócikk időközben változott. Nyisd meg az aktuális verziót, majd küldd el újra a kérést.':'A feladat közben lejárt vagy már lezárult.', 409);
     },
     async fail(wiki,id,lease,error) {
       const result = await run("UPDATE job SET status='failed',error=?,lease=NULL,expires=NULL WHERE id=? AND wiki=? AND status='running' AND lease=?",
@@ -164,9 +190,54 @@ export function store(env, owner) {
       await queue(wiki.id,'article',{ title:row.title, contextArticle:id,
         objective:'Ellenőrizd és aktualizáld a meglévő szócikket a módszertan alapján.' },id).run();
     },
-    async ask(wiki,id,question) {
-      if (id) await wikiArticle(wiki.id,id);
-      await queue(wiki.id,'ask',{ question, contextArticle:id }).run();
+    async ask(wiki,id,version,question,selection,edit) {
+      let contextVersion=null;
+      if (id) {
+        const article=await wikiArticle(wiki.id,id);
+        contextVersion=(await this.article(wiki,id,version)).version;
+        check(!edit || article.head===contextVersion,'A módosításhoz nyisd meg a szócikk aktuális verzióját.',409);
+      }
+      check(!edit || id,'A módosításhoz először nyiss meg egy szócikket.');
+      const jobId=uuid();
+      const input={contextArticle:id,contextVersion,selection};
+      if (edit) input.instruction=question;
+      else input.question=question;
+      await queue(wiki.id,edit?'edit':'ask',input,edit?id:null,jobId).run();
+      return {id:jobId};
+    },
+    async graph(wiki) {
+      const object=wiki.status==='imported'?await BUCKET.get('imports/'+wiki.id):null;
+      return conceptLinks(await articleRows(wiki.id),object?await object.json():[]);
+    },
+    async position(wiki, mode,id, version, point, updated) {
+      const article=await wikiArticle(wiki.id,id);
+      check(article.head===version,'A szócikk új verziója elérhető.',409);
+      await run('INSERT INTO study_position (owner,wiki,mode,article,version,point,updated) VALUES (?,?,?,?,?,?,?) '+
+        'ON CONFLICT(owner,wiki,mode) DO UPDATE SET article=excluded.article,version=excluded.version,point=excluded.point,updated=excluded.updated '+
+        'WHERE study_position.updated<=excluded.updated',owner,wiki.id,mode,id,version,JSON.stringify(point),updated);
+    },
+    async confidence(wiki,id,level) {
+      await wikiArticle(wiki.id,id);
+      await run('INSERT INTO study_confidence (owner,wiki,article,level) VALUES (?,?,?,?) '+
+        'ON CONFLICT(owner,article) DO UPDATE SET level=excluded.level',owner,wiki.id,id,level);
+    },
+    async assess(wiki,id,version,index,answer,assisted) {
+      const detail=await this.article(wiki,id,version);
+      check(detail.article.head===detail.version,'A gyakorlat új verziója elérhető. Frissítsd az oldalt.',409);
+      const exercise=storedExercises(detail.content)[index];
+      check(exercise,'A gyakorlat nem található.',404);
+      const result=numericFeedback(exercise.answer,answer);
+      check(!result?.invalid,'Adj meg egy számértéket.');
+      const jobId=uuid();
+      const input={contextArticle:id,contextVersion:detail.version,exercise:index,question:exercise.question,
+        expected:exercise.answer,answer,assisted};
+      if (result) {
+        await run("INSERT INTO job (id,wiki,kind,input,status,result) VALUES (?,?,'assess',?,'completed',?)",
+          jobId,wiki.id,JSON.stringify(input),JSON.stringify(result));
+      } else {
+        await queue(wiki.id,'assess',input,null,jobId).run();
+      }
+      return {id:jobId,complete:Boolean(result)};
     },
     async article(wiki,id,version) {
       const article = await wikiArticle(wiki.id,id);

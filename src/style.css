@@ -119,3 +119,59 @@ dialog::backdrop{background:#17263a80}
 .notifications p{padding:.85rem 1rem;background:#17263a;color:white;border-radius:9px;box-shadow:var(--shadow)}
 details summary{cursor:pointer;font-weight:650}
 @media(max-width:760px){.top-inner{gap:.65rem 1rem;flex-wrap:wrap}.top-search{order:4;flex-basis:100%;max-width:none}.settings{margin-left:auto}.heading{flex-direction:column}.details-grid{grid-template-columns:1fr}}
+
+.graph-shell{min-width:0}
+.graph-toolbar{display:flex;flex-wrap:wrap;gap:.8rem;align-items:end}
+.graph-toolbar select{min-height:44px}
+.graph-search{display:flex;gap:.5rem;align-items:end;flex:1 1 270px;min-width:0}
+.graph-search label{flex:1;min-width:0}
+.graph-tools{margin-left:auto}
+.graph-viewport{position:relative;overflow:auto;max-height:62vh;min-height:220px;border:1px solid var(--line);border-radius:8px;cursor:grab;background:radial-gradient(#bac9df 1px,transparent 1px) 0 0/19px 19px,#f6f9fd}
+.graph-viewport:active{cursor:grabbing}
+.graph-stage{position:relative;margin-inline:auto;min-width:0}
+.graph-stage>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.graph-stage svg path{stroke:#62799d;fill:none;stroke-width:1.75}
+.graph-stage svg .reference{stroke-dasharray:6 5}
+.graph-stage svg marker path{fill:#62799d;stroke:none}
+.graph-node{position:absolute;transform:translate(-50%,-50%);padding:.38rem .48rem;min-height:46px;line-height:1.22;box-shadow:0 2px 6px #17263a14;overflow-wrap:anywhere;cursor:pointer}
+.graph-node[aria-pressed=true]{border:2px solid var(--brand);background:var(--soft);color:var(--brand)}
+dialog.graph-expanded{width:100%;height:100%;max-width:none;max-height:none;inset:0;margin:0;border:0;border-radius:0;overflow:auto;background:var(--bg)}
+.graph-expanded .graph-shell{min-height:100%;border-radius:0}
+.graph-expanded .graph-viewport{max-height:70vh}
+.graph-info,.graph-list{border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem}
+.graph-info h2{font-size:1.15rem}
+.graph-legend{display:flex;gap:.5rem 1rem;flex-wrap:wrap;color:var(--muted);font-size:.875rem}
+.graph-list li span{color:var(--muted)}
+.learning-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:start;gap:1rem}
+.learning-grid h2{font-size:1.15rem}
+.study-order{margin:0;padding:0;list-style:none;counter-reset:study-order;max-height:min(65vh,36rem);overflow:auto}
+.study-order li{counter-increment:study-order;display:grid;grid-template-columns:2rem minmax(0,1fr) auto;align-items:center;gap:.55rem;padding:.65rem .5rem;border-bottom:1px solid var(--line)}
+.study-order li::before{content:counter(study-order);display:grid;place-items:center;min-height:2rem;border-radius:50%;background:#eef1f6;color:var(--muted);font-size:.85rem}
+.study-order li.selected{background:var(--soft);border-radius:8px}
+.study-order li div{overflow-wrap:anywhere}
+.study-order li a{font-size:.93rem;font-weight:650}
+.study-order li p{margin:0}
+.study-stats{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}
+.study-stats div{display:grid;gap:.2rem;border-radius:8px;background:var(--bg);padding:.65rem .75rem}
+.study-stats strong{font-size:1.35rem}
+.study-stats span{font-size:.86rem;color:var(--muted)}
+.practice-question{font-weight:650}
+.practice-feedback{padding:.75rem;border-radius:8px;background:var(--soft);gap:.45rem}
+.reader-practice-link{margin-block-start:1rem}
+.assistant-history{overflow-wrap:anywhere}
+.assistant-history .list>li{padding-block:.65rem}
+.assistant-message{padding:.65rem .75rem;border-radius:8px;background:var(--soft)}
+.assistant-message p{color:var(--ink);white-space:pre-wrap}
+.assistant-response{padding-top:.55rem;gap:.45rem}
+.assistant-history .assistant-answer{font-size:.92rem;color:var(--ink);white-space:pre-wrap}
+.assistant-edit{display:flex;align-items:center;gap:.5rem}
+.assistant-edit input{width:auto}
+@media(max-width:760px){
+  .learning-grid{grid-template-columns:1fr}
+  .learning-grid>.stack{grid-row:1}
+  .graph-search{flex-wrap:wrap}
+  .graph-toolbar>label{flex:1}
+  .graph-tools{margin-left:0}
+  .study-order li{grid-template-columns:1.75rem minmax(0,1fr) auto;gap:.35rem}
+  .study-order li .button{padding-inline:.4rem}
+}

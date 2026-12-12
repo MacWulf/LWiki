@@ -13,4 +13,7 @@ if (!(await db.prepare("SELECT name FROM sqlite_master WHERE name='wiki'").first
     await db.prepare(statement.trim()).run();
   }
 }
+for (const sql of (await readFile('drizzle/0001_study.sql','utf8')).split('--> statement-breakpoint')) {
+  await db.prepare(sql.trim()).run();
+}
 console.log('Local LWiki: ' + await mf.ready);

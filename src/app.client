@@ -12,10 +12,14 @@ window.addEventListener('message',event=>{
   awaiting.get(event.data?.id)?.(event.data);
 });
 const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
-const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens'};
+const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés'};
 let sequence = 0;
 let pairing = sessionStorage.getItem('lwiki.device');
 let work = null;
+let pendingConnection;
+let persistedReading;
+const assistantDrafts=new Map();
+const assistantSelections=new Map();
 const readerWide=matchMedia('(min-width:1200px)');
 const readerLayouts={wide:{index:true,companion:'outline'},compact:{index:false,companion:null}};
 const expandedIndex=new Map();
@@ -93,7 +97,8 @@ function nav(wiki,current,article) {
     (article?link(wiki.title,root)+' <span aria-hidden="true">/</span> <span aria-current="page">'+esc(article.title)+'</span>':
       (current?link(wiki.title,root):'<span aria-current="page">'+esc(wiki.title)+'</span>'))+'</nav>'+
     '<nav class="tabs" aria-label="Tudástár nézetei">'+links.map(([key,label])=>
-      '<a href="'+root+(key?'/'+key:'')+'"'+(key===current?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
+      '<a href="'+root+(key?'/'+key:'')+(article&&key==='graph'?'?from='+article.id:
+        article&&key==='learning'?'?article='+article.id:'')+'"'+(key===current?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
 }
 function listArticles(articles) {
   return rows(articles.map(a=>a.head?link(a.title,articlePath(a))+(a.done?' <span class="state completed">Elolvasva</span>':''):
@@ -180,7 +185,8 @@ function reader(wiki,articles,detail,jobs) {
   const published=articles.filter(a=>a.head);
   const related=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+rows(items.map(a=>link(a.title,articlePath(a))))+'</section>':'';
   const toggle=(label,panel,controls)=>'<button type="button" class="quiet" data-action="reader-panel:'+panel+'" aria-controls="'+controls+'" aria-expanded="false">'+label+'</button>';
-  return '<div class="reader-workspace" data-reader-wiki="'+esc(wiki.id)+'">'+
+  return '<div class="reader-workspace" data-reader-wiki="'+esc(wiki.id)+'" data-reader-article="'+esc(article.id)+
+    '" data-reader-version="'+esc(version)+'" data-reader-historical="'+(version!==article.head)+'">'+
     '<div class="reader-toolbar" role="group" aria-label="Olvasópanel vezérlők">'+
       toggle('Szócikkek','index','reader-index')+toggle('Tartalomjegyzék','outline','reader-outline')+
       toggle('Asszisztens','assistant','reader-assistant')+'</div>'+
@@ -199,7 +205,9 @@ function reader(wiki,articles,detail,jobs) {
         (article.head!==version?button('Verzió visszaállítása','restore:'+article.id+':'+version):'')+
         button('AI-ellenőrzés és frissítés','refresh:'+article.id)+'</div></details>'+
       '</div><h1>'+esc(article.title)+'</h1>'+(content.summary?'<p class="lead">'+esc(content.summary)+'</p>':'')+
-      '<div class="article-content">'+(content.html||sectionList)+exercises+sources+'</div></div></article>'+
+      '<div class="article-content">'+(content.html||sectionList)+exercises+sources+'</div>'+
+      (content.exercises?.length?'<div class="reader-practice-link">'+link('Gyakorlás megnyitása',learningPath(wiki.id,article.id),'button')+'</div>':'')+
+      '</div></article>'+
       '<div class="reader-companion" hidden>'+
         '<aside id="reader-outline" class="rail" aria-labelledby="reader-outline-title" tabindex="-1" hidden>'+
         '<div class="reader-rail-heading"><h2 id="reader-outline-title">Az oldalon</h2>'+button('Bezárás','reader-panel:outline','quiet compact-close')+'</div>'+
@@ -208,21 +216,47 @@ function reader(wiki,articles,detail,jobs) {
         related('Erre épül',published.filter(a=>JSON.parse(a.requires||'[]').includes(article.id)))+'</aside>'+
         '<aside id="reader-assistant" class="rail" aria-labelledby="reader-assistant-title" tabindex="-1" hidden>'+
         '<div class="reader-rail-heading"><h2 id="reader-assistant-title">Asszisztens</h2>'+button('Bezárás','reader-panel:assistant','quiet compact-close')+'</div>'+
-        '<p class="muted small">Aktuális szócikk · '+esc(article.title)+'</p>'+assistantContent(jobs,article.id)+'</aside>'+
+        '<p class="muted small">Aktuális szócikk · '+esc(article.title)+'</p>'+assistantContent(wiki,jobs,articles,article,version)+'</aside>'+
       '</div></div></div>';
 }
-function assistantContent(jobs,article) {
-  const visible=jobs.filter(j=>j.kind==='ask');
-  return (visible.length?rows(visible.map(job=>'<div class="row">'+status(job.status)+'</div>'+
-    (job.result?'<p>'+esc(JSON.parse(job.result).answer)+'</p>'+rows(JSON.parse(job.result).sources.map(s=>link(s.title,s.url))):
-      job.error?'<p class="error">'+esc(job.error)+'</p>':''))):'')+
-    '<form class="stack" data-form="ask"><input type="hidden" name="article" value="'+esc(article)+'">'+
-    field('Kérdés','question','maxlength="1600" required')+'<div><button class="primary">Kérdés hozzáadása</button></div></form>'+
-    '<div>'+button('AI-feladatok futtatása','run')+'</div>';
+function assistantContent(wiki,jobs,articles,article,version) {
+  const visible=jobs.filter(j=>['ask','edit'].includes(j.kind));
+  const articleMap=new Map(articles.map(item=>[item.id,item]));
+  const selection=assistantSelections.get(article?.id)||'';
+  const restoredDraft=assistantDrafts.get(wiki.id)||'';
+  return '<section class="assistant-history" aria-label="Beszélgetés" aria-live="polite">'+
+    (visible.length?rows(visible.map(job=>{
+      const context=articleMap.get(job.context);
+      const result=job.result?JSON.parse(job.result):null;
+      const expired=job.status==='running'&&job.expires<Date.now()/1000;
+      const answer=result?(job.kind==='edit'?
+        '<strong>Új szócikkverzió mentve</strong><div class="actions">'+
+        (context?link('Módosított verzió',articlePath(context)+'?version='+result.version)+
+          link('Korábbi verzió',articlePath(context)+'?version='+result.previous):'')+'</div>':
+        '<p class="assistant-answer">'+esc(result.answer)+'</p>'+
+        (result.sources.length?rows(result.sources.map(s=>link(s.title,s.url))):'')):'';
+      const replaced=job.kind==='edit'&&context?.head!==job.revision;
+      const action=job.status==='failed'?(replaced&&context?link('Aktuális szócikk megnyitása',articlePath(context)):
+        button('Újrapróbálás','assistant-retry:'+job.id)):
+        job.status==='queued'||expired?button('Feldolgozás indítása','assistant-run:'+job.id):'';
+      const state=job.status==='queued'&&!pairing?'AI-eszköz csatlakoztatására vár':
+        expired?'Megszakadt, újraindítható':job.status==='running'?'Feldolgozás folyamatban':codes[job.status];
+      return '<div class="assistant-message"><strong>Te</strong><p>'+esc(job.message)+'</p>'+
+        (context?'<p class="small muted">'+esc(context.title)+'</p>':'')+'</div>'+
+        '<div class="assistant-response stack"><p class="small muted">'+esc(state)+'</p>'+answer+
+        (job.error?'<p class="error">'+esc(job.error)+'</p>':'')+(action?'<div>'+action+'</div>':'')+'</div>';
+    })):'<p class="muted small">Kérdezz a szócikkről, vagy kérj célzott módosítást.</p>')+
+    '</section><form class="stack assistant-compose" data-form="ask"><input type="hidden" name="article" value="'+esc(article?.id)+'">'+
+    '<input type="hidden" name="version" value="'+esc(version)+'"><input type="hidden" name="selection" value="'+esc(selection)+'">'+
+    '<p class="small muted" data-assist-selection'+(selection?'':' hidden')+'>'+esc(selection?'Kijelölve: '+selection:'')+'</p>'+
+    field('Üzenet','question','maxlength="1600" required value="'+esc(restoredDraft)+'" placeholder="Kérdés vagy módosítási kérés"')+
+    (article&&article.head===version?'<label class="assistant-edit"><input type="checkbox" name="edit"> Szócikk módosítása</label>':'')+
+    '<div class="actions"><button class="primary">Küldés</button>'+
+    (!pairing||!relayWindow||relayWindow.closed?button('AI-eszköz csatlakoztatása','pair'):'')+'</div></form>';
 }
-function assistant(jobs,article) {
-  return heading('Asszisztens','Kérdezz a tudástár tartalmáról.')+
-    '<div class="surface narrow stack">'+assistantContent(jobs,article)+'</div>';
+function assistant(wiki,jobs,articles,article) {
+  return heading('Asszisztens','')+'<div class="surface narrow stack">'+
+    assistantContent(wiki,jobs,articles,article,article?.head)+'</div>';
 }
 function syncReaderPanels(workspace) {
   const layout=readerLayouts[readerWide.matches?'wide':'compact'];
@@ -350,28 +384,25 @@ async function searchView(query,id) {
 }
 async function wikiView(path,query) {
   const [_,id,part,articleId]=path;
-  const {wiki,articles,jobs}=await api(wikiApi(id));
+  const {wiki,articles,jobs,positions,confidence}=await api(wikiApi(id));
   let content, article;
   switch(part) {
     case 'generation': content=monitor(wiki,articles,jobs);break;
     case 'article': {
       const detail=await api(wikiApi(id,'/articles/'+articleId)+(query.get('version')?'?version='+encodeURIComponent(query.get('version')):''));
       article=detail.article;
+      persistedReading={article:article.id, point:query.has('version')?null:readingCheckpoint(positions.find(p=>p.mode==='reader'),article)};
       content=reader(wiki,articles,detail,jobs);break;
     }
     case 'search': content=await searchView(query,id);break;
-    case 'assistant': content=assistant(jobs,query.get('article'));break;
+    case 'assistant': content=assistant(wiki,jobs,articles,articles.find(a=>a.id===query.get('article')));break;
     case 'sources': {
       const sources=await api(wikiApi(id,'/sources'));
       content=heading('Forrásjegyzék')+(sources.length?'<section class="surface">'+rows(sources.map(s=>link(s.title,s.url)))+'</section>':
         empty('Még nincs forrás','A generált szócikkek ellenőrizhető hivatkozásai itt jelennek meg.'));break;
     }
-    case 'graph': content=heading('Fogalmi gráf','Előfeltételek és az egymásra épülő szócikkek.')+'<section class="surface">'+rows(articles.map(a=>{
-      const deps=JSON.parse(a.requires).map(x=>articles.find(item=>item.id===x)).filter(Boolean);
-      return (a.head?link(a.title,articlePath(a)):esc(a.title))+'<p>'+ (deps.length?deps.map(d=>d.head?link(d.title,articlePath(d)):esc(d.title)).join(', '):'Alapfogalom')+'</p>';
-    }))+'</section>';break;
-    case 'learning': content=heading('Tanulási útvonal','Haladj az előfeltételeket követve, majd ellenőrizd a megértésedet.')+
-      '<section class="surface">'+listArticles(articles)+'</section>';break;
+    case 'graph': content=graphScreen(wiki,articles,await graphRelations(wiki,articles),query.get('from'));break;
+    case 'learning': content=await learningScreen(wiki,articles,jobs,positions,confidence,query);break;
     case 'export': content=heading('Wiki exportálása')+'<section class="surface actions">'+
       ['crate','html','markdown'].map((f,i)=>link(['RO-Crate ZIP','HTML ZIP','Markdown ZIP'][i],wikiApi(id,'/export?format='+f),'button')).join('')+'</section>';break;
     default: content=wiki.status==='draft'?draft(wiki,jobs):overview(wiki,articles);
@@ -407,8 +438,10 @@ async function render() {
   } catch(error) { view=empty('A nézet nem tölthető be',error.message)+button('Újrapróbálás','reload'); }
   if (request!==sequence) return;
   const oldWorkspace=main.querySelector('[data-reader-wiki]');
+  const oldPosition=readerReturn||readingPosition(oldWorkspace);
   const navigated=displayedHash!==hash;
-  if (displayedHash!==undefined) viewPositions.set(displayedHash,readerReturn||readingPosition(oldWorkspace));
+  if (displayedHash!==undefined) viewPositions.set(displayedHash,oldPosition);
+  if (navigated && oldWorkspace) saveStudyPoint(oldWorkspace,oldPosition);
   if (navigated) {
     readerReturn=null;
     if (!readerWide.matches) readerLayouts.compact={index:false,companion:null};
@@ -420,27 +453,45 @@ async function render() {
   readerOutline=workspace?prepareReaderOutline(workspace):[];
   if (workspace) syncReaderPanels(workspace);
   if (navigated) main.focus({preventScroll:true});
-  if (!readerReturn) restoreReadingPosition(workspace,viewPositions.get(hash)||{top:0});
+  if (!readerReturn) restoreReadingPosition(workspace,viewPositions.get(hash)||(workspace?.dataset.readerArticle===persistedReading?.article?persistedReading?.point:null)||{top:0});
+  if (workspace && navigated) saveStudyPoint(workspace,readingPosition(workspace));
+  if (navigated && (query.has('article')||query.has('exercise'))) rememberPractice(main.querySelector('[data-practice-article]'));
+  initGraph();
   updateReaderOutline();
 }
-function connect() {
+function connect(after) {
+  if (after) pendingConnection=after;
   dialog.querySelector('form').reset();
-  dialog.querySelector('#connect-status').textContent='';
-  dialog.showModal();
+  dialog.querySelector('#connect-status').textContent=after?'A kérésed mentve van. Csatlakoztatás után elindul.':'';
+  if (!dialog.open) dialog.showModal();
 }
-async function run(id) {
-  if (work) { tell('Már fut feldolgozás ezen a böngészőlapon.');return; }
-  if (!pairing || !relayWindow || relayWindow.closed) { connect();return; }
+async function run(id,target=null) {
+  if (work) {
+    if (target && work.id===id) work.pending.add(target);
+    else tell('Már fut feldolgozás ezen a böngészőlapon.');
+    return;
+  }
+  if (!pairing || !relayWindow || relayWindow.closed) {
+    if (pairing) setPair(null);
+    connect({id,target});
+    return;
+  }
   const code=pairing;
-  await device('/health',code,{});
-  const state={id,stop:false,executed:0};
+  const state={id,stop:false,executed:0,pending:new Set()};
   work=state;
-  render();
   try {
-    async function slot() {
+    try { await device('/health',code,{}); }
+    catch {
+      setPair(null);
+      connect({id,target});
+      return;
+    }
+    const refresh=()=>route().parts[1]===id&&render();
+    async function slot(specific=null) {
       while(!state.stop) {
-        const j=await api(wikiApi(id,'/jobs/claim'),{});
+        const j=await api(wikiApi(id,'/jobs/claim'),specific?{id:specific}:{});
         if (!j) return;
+        refresh();
         try {
           const outcome=await device('/run',code,j.request);
           await api(wikiApi(id,'/jobs/'+j.id+'/complete'),{ lease:j.lease,...outcome });
@@ -449,15 +500,23 @@ async function run(id) {
           await api(wikiApi(id,'/jobs/'+j.id+'/fail'),{ lease:j.lease,error:error.message.slice(0,950) }).catch(()=>{});
           if (error.message.includes('eszközadapter')) state.stop=true;
         }
-        if (route().parts[1]===id) render();
+        refresh();
+        if (specific) return;
       }
     }
-    await Promise.all([slot(),slot(),slot()]);
-    if (!state.stop && state.executed) await slot();
-    tell(state.executed ? 'Elkészült feladatok · '+state.executed : 'Nincs futtatható vagy sikeresen befejezett feladat.');
+    if (target) await slot(target);
+    else {
+      await Promise.all([slot(),slot(),slot()]);
+      if (!state.stop && state.executed) await slot();
+    }
+    while (!state.stop && state.pending.size) {
+      const job=state.pending.values().next().value;
+      state.pending.delete(job);
+      await slot(job);
+    }
+    if (!target) tell(state.executed ? 'Elkészült feladatok · '+state.executed : 'Nincs futtatható vagy sikeresen befejezett feladat.');
   } finally { work=null;if(route().parts[1]===id) render(); }
 }
-
 async function finishImport(progress) {
   while(!progress.done){
     progress=await api('/api/import/'+progress.id,{});
@@ -478,8 +537,16 @@ document.addEventListener('submit',async event=>{
     try {
       await openRelay();
       await device('/health',code,{});
-      setPair(code);dialog.close();tell('AI-eszköz csatlakoztatva.');render();
-    } catch (error) { message.textContent=error.message; }
+      setPair(code);
+      const deferred=pendingConnection;
+      pendingConnection=null;
+      dialog.close();tell('AI-eszköz csatlakoztatva.');
+      if (deferred) await run(deferred.id,deferred.target);
+      else render();
+    } catch (error) {
+      if (dialog.open) message.textContent=error.message;
+      else tell(error.message);
+    }
     finally { event.submitter.disabled=false; }
     return;
   }
@@ -509,7 +576,29 @@ document.addEventListener('submit',async event=>{
       await api(wikiApi(id,'/plan'),{ plan:{ overview:wiki.plan?.overview||'A felhasználó által megadott terv.',items },approve });
       if (approve) go(wikiPath(id)+'/generation');else render();
     }
-    if (type==='ask') {await api(wikiApi(id,'/ask'),values);render();}
+    if (type==='graph-find') return graphSearch(values.q);
+    if (type==='confidence') {
+      await api(wikiApi(id,'/confidence'),values);
+      tell('Önértékelés mentve.');
+      return;
+    }
+    if (type==='ask') {
+      const instruction=values.question.trim();
+      const explicitEdit=values.article&&/^(?:kérlek[, ]+)?(?:módosítsd|egészítsd ki|javítsd|írd át|bővítsd|frissítsd|edit|revise|update)\s+.{0,80}(?:szócikk|cikk|article)/iu.test(instruction);
+      const saved=await api(wikiApi(id,'/ask'),{...values,question:instruction,edit:values.edit==='on'||Boolean(explicitEdit)});
+      assistantDrafts.delete(id);
+      await render();
+      return await run(id,saved.id);
+    }
+    if (type==='assess') {
+      const key=practiceKey(values.article,values.version,values.exercise);
+      const saved=await api(wikiApi(id,'/assess'),{...values,exercise:Number(values.exercise),assisted:revealedSolutions.has(key)});
+      practiceDrafts.delete(key);
+      rememberPractice(form.closest('[data-practice-article]'));
+      await render();
+      if (!saved.complete) return await run(id,saved.id);
+      return;
+    }
     if (type==='import') {
       if (values.archive.size>24*1024*1024) throw Error('A csomag legfeljebb 24 MB lehet.');
       const result=await api('/api/import?title='+encodeURIComponent(values.title),await values.archive.arrayBuffer());
@@ -527,6 +616,13 @@ document.addEventListener('click',async event=>{
     if(action==='pair') return connect();
     if(action==='unpair'){setPair(null);return render();}
     if(action==='run') return await run(id);
+    if(action==='assistant-run') return await run(id,target);
+    if(action==='assistant-retry') {
+      await api(wikiApi(id,'/jobs/'+target+'/retry'),{});
+      await render();
+      return await run(id,target);
+    }
+    if(action.startsWith('study-')&&graphView) return await graphAction(action,target);
     if(action==='stop'){if(work) work.stop=true;return tell('A futó hívások után megáll.');}
     if(action==='reload') return render();
     if(action==='reader-panel') return toggleReaderPanel(button,target);
@@ -574,13 +670,38 @@ readerWide.addEventListener('change',()=>{
   restoreReadingPosition(workspace,position);
   updateReaderOutline();
 });
+document.addEventListener('input',event=>{
+  if (event.target.name==='question'&&event.target.closest('[data-form="ask"]')) assistantDrafts.set(route().parts[1],event.target.value);
+});
+document.addEventListener('selectionchange',()=>{
+  const workspace=main.querySelector('[data-reader-article]');
+  const selection=getSelection();
+  if (!workspace || !selection?.rangeCount || !workspace.querySelector('.article-content').contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+  const text=selection.toString().trim().slice(0,1600);
+  assistantSelections.set(workspace.dataset.readerArticle,text);
+  const form=workspace.querySelector('[data-form="ask"]');
+  form.elements.selection.value=text;
+  const caption=form.querySelector('[data-assist-selection]');
+  caption.hidden=!text;
+  caption.textContent=text?'Kijelölve: '+text:'';
+});
+dialog.addEventListener('close',()=>{ if (pendingConnection && !pairing) pendingConnection=null; });
 addEventListener('scroll',()=>{
+  const workspace=main.querySelector('[data-reader-wiki]');
+  if (workspace && !readerReturn) {
+    clearTimeout(readingTimer);
+    readingTimer=setTimeout(()=>saveStudyPoint(workspace,readingPosition(workspace)),550);
+  }
   if (!readerOutline.length || outlineFrame) return;
   outlineFrame=requestAnimationFrame(()=>{
     outlineFrame=null;
     updateReaderOutline();
   });
 },{passive:true});
+addEventListener('pagehide',()=>{
+  const workspace=main.querySelector('[data-reader-wiki]');
+  if (workspace) saveStudyPoint(workspace,readerReturn||readingPosition(workspace));
+});
 addEventListener('hashchange',()=>render());
 document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();main.focus();});
 render();

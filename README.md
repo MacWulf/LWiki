@@ -14,6 +14,10 @@ A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A Luna
 4. Az LWiki felületén válaszd a **Beállítások → Csatlakoztatás** műveletet, és add meg az adapter párosítási kódját. A böngészőnek meg kell tudnia nyitni az LWiki helyi eszközablakát.
 5. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást. A kész szócikkek azonnal olvashatók.
 
+Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha a böngészőlap még nincs
+csatlakoztatva, az LWiki elmenti az üzenetet, és a párosítás után automatikusan folytatja. A várakozó vagy sikertelen
+üzenetnél az állapot és az indítás vagy újrapróbálás is látszik.
+
 A helyi adapter a ChatGPT-hozzáférést az éppen futó folyamat memóriájában tartja. Az adapter bezárásakor a megújító hozzáférést visszavonja. Az LWiki a várakozó feladatokat a Sites-on tárolja. Az adapter leállása vagy az ablak bezárása után az időkorlátot elért feladat újra foglalható. Az olvasás, a keresés, a könyvjelző és az import adapter nélkül is elérhető.
 
 ## Fejlesztés

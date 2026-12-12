@@ -1,6 +1,8 @@
 import { store } from './store.mjs';
 import { check, escape, hash, json, markdown, safeUrl, sanitize, string } from './content.mjs';
 import { exportWiki,readArchive } from './archive.mjs';
+import { numericFeedback, storedExercises } from './study.mjs';
+import studyClient from './study.client';
 import page from './index.html';
 import css from './style.css';
 import client from './app.client';
@@ -34,7 +36,8 @@ function formatArticle(detail, articles) {
   const {content} = detail;
   return { ...detail, content:{ ...content, html:content.html ? sanitize(content.html) : null,
     sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body),anchor:'section-'+(i+1) })),
-    exercises:(content.exercises ?? []).map(e=>({question:e.question,html:render(e.answer)})) } };
+    exercises:storedExercises(content).map(e=>({question:e.question,html:e.html||render(e.answer),hint:e.hint||'',
+      numeric:numericFeedback(e.answer,'0')!==null})) } };
 }
 
 async function api(request,url,data) {
@@ -69,6 +72,7 @@ async function api(request,url,data) {
     return new Response(bytes,{headers:{'content-type':'application/zip',
       'content-disposition':'attachment; filename="lwiki-'+format+'.zip"','cache-control':'no-store'}});
   }
+  if (sub === 'graph' && read) return json(await data.graph(wiki));
   if (sub === 'sources' && read) return json(await data.sources(wiki));
   if (sub === 'articles' && child && read) {
     const detail = await data.article(wiki,child,url.searchParams.get('version'));
@@ -80,11 +84,28 @@ async function api(request,url,data) {
   else if (sub === 'remove') {
     check(body.confirm === true,'Erősítsd meg a törlést.');
     await data.remove(wiki);
-  } else if (sub === 'jobs' && child === 'claim') return json(await data.claim(wiki));
+  } else if (sub === 'jobs' && child === 'claim') return json(await data.claim(wiki,body.id?string(body.id,80):null));
   else if (sub === 'jobs' && child && action === 'complete') await data.complete(wiki,child,body);
   else if (sub === 'jobs' && child && action === 'fail') await data.fail(wiki,child,string(body.lease,80),string(body.error,1000));
   else if (sub === 'jobs' && child && action === 'retry') await data.retry(wiki,child);
-  else if (sub === 'ask') await data.ask(wiki,body.article || null,string(body.question,1600));
+  else if (sub === 'ask') return json(await data.ask(wiki,body.article?string(body.article,80):null,
+    body.version?string(body.version,80):null,string(body.question,1600),string(body.selection??'',1600,0),body.edit===true),201);
+  else if (sub === 'assess') {
+    check(Number.isInteger(body.exercise)&&body.exercise>=0&&body.exercise<50,'Ismeretlen gyakorlat.');
+    return json(await data.assess(wiki,string(body.article,80),string(body.version,80),body.exercise,
+      string(body.answer,4000),body.assisted===true),201);
+  } else if (sub === 'confidence') {
+    check(['','unsure','developing','confident'].includes(body.level),'Ismeretlen önértékelési szint.');
+    await data.confidence(wiki,string(body.article,80),body.level);
+  } else if (sub === 'position') {
+    check(['reader','practice'].includes(body.mode),'Ismeretlen folytatási mód.');
+    const {index,offset,top}=body.point??{};
+    check(Number.isInteger(index)&&index>=-1&&index<=10000&&Number.isFinite(offset)&&Number.isFinite(top),'Érvénytelen olvasási pozíció.');
+    const now=Date.now();
+    const updated=Number.isFinite(body.updated)?Math.max(now-60000,Math.min(now+5000,Math.trunc(body.updated))):now;
+    await data.position(wiki,body.mode,string(body.article,80),string(body.version,80),
+      {index,offset:Math.max(-100000,Math.min(100000,offset)),top:Math.max(0,Math.min(1000000,top))},updated);
+  }
   else if (sub === 'articles' && child && action === 'refresh') await data.queueArticle(wiki,child);
   else if (sub === 'articles' && child && action === 'restore') await data.rollback(wiki,child,string(body.version,80));
   else if (sub === 'articles' && child && action === 'learning') await data.learning(wiki,child,body.field,body.value === true);
@@ -99,7 +120,7 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/style.css') return asset(css,'text/css');
-      if (url.pathname === '/app.js') return asset(client,'text/javascript');
+      if (url.pathname === '/app.js') return asset(client+'\n'+studyClient,'text/javascript');
       if (url.pathname === '/') return asset(page,'text/html');
       if (url.pathname.startsWith('/api/')) return await api(request,url,store(env,await hash(identity)));
       return json({error:'Az oldal nem található.'},404);

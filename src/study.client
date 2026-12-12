@@ -1,0 +1,322 @@
+const graphData=new Map();
+const graphViews=new Map();
+const practiceDrafts=new Map();
+const revealedSolutions=new Set();
+let graphView;
+let readingTimer;
+
+async function graphRelations(wiki,articles) {
+  const versions=articles.map(a=>a.head).join('|');
+  const current=graphData.get(wiki.id);
+  if (current?.versions===versions) return current.edges;
+  const edges=await api(wikiApi(wiki.id,'/graph'));
+  graphData.set(wiki.id,{versions,edges});
+  return edges;
+}
+
+function prerequisiteOrder(articles,edges) {
+  const order=[];
+  const visited=new Set();
+  const byId=new Map(articles.map(a=>[a.id,a]));
+  const parents=new Map(articles.map(a=>[a.id,[]]));
+  for (const edge of edges) if (edge.type==='prerequisite') parents.get(edge.to)?.push(edge.from);
+  function visit(article) {
+    if (!article || visited.has(article.id)) return;
+    visited.add(article.id);
+    for (const parent of parents.get(article.id)) visit(byId.get(parent));
+    order.push(article);
+  }
+  articles.forEach(visit);
+  return order;
+}
+function graphScreen(wiki,articles,edges,origin) {
+  const published=articles.filter(article=>article.head);
+  if (!published.length) return heading('Fogalmi gráf')+empty('Még nincs olvasható fogalom','A gráf a publikált szócikkek kapcsolatait jeleníti meg.');
+  const byId=new Map(published.map(article=>[article.id,article]));
+  const source=byId.get(origin);
+  const first=source||byId.get(edges.find(e=>e.type==='prerequisite')?.to)||published[0];
+  const key=wiki.id+'|'+(source?.id||'');
+  if (!graphViews.has(key)) graphViews.set(key,{selected:first.id,center:first.id,filter:'all',depth:1,zoom:1,x:0,y:0,centerOnDraw:true});
+  const state=graphViews.get(key);
+  if (!byId.has(state.selected)) state.selected=state.center=first.id;
+  const select=(name,label,options)=>'<label>'+label+'<select name="'+name+'">'+
+    options.map(([value,title])=>'<option value="'+value+'"'+(String(state[name])===value?' selected':'')+'>'+title+'</option>').join('')+'</select></label>';
+  return heading('Fogalmi gráf','')+ '<section class="graph-shell surface stack" data-graph-key="'+esc(key)+'">'+
+    '<div class="graph-toolbar">'+
+    '<form data-form="graph-find" class="graph-search">'+field('Fogalom','q','list="graph-titles" maxlength="160" required autocomplete="off"')+
+      '<datalist id="graph-titles">'+published.map(a=>'<option value="'+esc(a.title)+'"></option>').join('')+'</datalist>'+
+      '<button class="primary">Keresés</button></form>'+
+      select('filter','Kapcsolatok',[['all','Minden kapcsolat'],['prerequisite','Előfeltételek'],['reference','Szócikkhivatkozások']])+
+      select('depth','Mélység',[['1','1 kapcsolat'],['2','2 kapcsolat'],['3','3 kapcsolat']])+
+      '<div class="actions graph-tools">'+button('Nagyítás','study-zoom:in')+button('Kicsinyítés','study-zoom:out')+
+      button('Alaphelyzet','study-zoom:reset')+button('Teljes képernyő','study-fullscreen')+'</div></div>'+
+    '<div class="graph-viewport" tabindex="0" role="region" aria-label="Fogalmi térkép, görgethető">'+
+    '<div class="graph-stage"></div></div><div class="graph-info stack" aria-live="polite"></div>'+
+    '<p class="graph-legend"><span>Folytonos nyíl: előfeltétel → ráépülő fogalom</span><span>Szaggatott nyíl: szócikkhivatkozás</span></p>'+
+    (source?'<p>'+link('Vissza az olvasási helyhez',articlePath(source))+'</p>':'')+
+    '<details class="graph-list"><summary>Kapcsolatok listanézete</summary><div data-graph-list></div></details></section>'+
+    '<template data-graph-model>'+esc(JSON.stringify({articles:published.map(a=>({id:a.id,wiki:a.wiki,title:a.title})),edges,first:first.id}))+'</template>';
+}
+function initGraph() {
+  const root=main.querySelector('[data-graph-key]');
+  graphView=null;
+  if (!root) return;
+  const model=JSON.parse(main.querySelector('[data-graph-model]').content.textContent);
+  const state=graphViews.get(root.dataset.graphKey);
+  const viewport=root.querySelector('.graph-viewport');
+  graphView={root,state,viewport,edges:model.edges,first:model.first,byId:new Map(model.articles.map(a=>[a.id,a]))};
+  drawGraph();
+  viewport.addEventListener('scroll',()=>{state.x=viewport.scrollLeft;state.y=viewport.scrollTop;},{passive:true});
+  let drag;
+  viewport.addEventListener('pointerdown',e=>{
+    if (e.pointerType!=='mouse'||e.button!==0||e.target.closest('button')) return;
+    drag={x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+    viewport.setPointerCapture(e.pointerId);
+  });
+  viewport.addEventListener('pointermove',e=>{
+    if (drag) viewport.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
+  });
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) viewport.addEventListener(name,()=>{drag=null;});
+}
+
+function drawGraph(focusId) {
+  const {root,viewport,state,byId,edges}=graphView;
+  const allowed=edges.filter(edge=>state.filter==='all'||edge.type===state.filter);
+  const seen=new Set([state.center]);
+  let frontier=[state.center];
+  const inbound=[],outbound=[],references=[];
+  for (let level=0;level<state.depth;level++) {
+    const next=[];
+    for (const id of frontier) for (const edge of allowed) {
+      const other=edge.from===id?edge.to:edge.to===id?edge.from:null;
+      if (!other || seen.has(other)) continue;
+      seen.add(other);next.push(other);
+      const group=edge.type==='reference'?references:edge.to===id?inbound:outbound;
+      group.push(other);
+    }
+    frontier=next;
+  }
+  const visible=new Map();
+  const canvas=root.querySelector('.graph-stage');
+  const width=800;
+  const perColumn=6;
+  const height=Math.max(300,Math.min(perColumn,Math.max(inbound.length,outbound.length+references.length))*70+40);
+  const organize=(ids,x)=>ids.slice(0,perColumn).forEach((id,index)=>visible.set(id,
+    [x,height/2+(index-(Math.min(ids.length,perColumn)-1)/2)*70]));
+  organize(inbound,130);
+  visible.set(state.center,[width/2,height/2]);
+  organize([...outbound,...references],670);
+  if (seen.has(state.selected)&&!visible.has(state.selected)) {
+    const group=inbound.includes(state.selected)?inbound:[...outbound,...references];
+    visible.delete(group[perColumn-1]);
+    visible.set(state.selected,[group===inbound?130:670,height/2+((perColumn-1)/2)*70]);
+  }
+  const lineMarkup=allowed.filter(edge=>visible.has(edge.from)&&visible.has(edge.to)).map(edge=>{
+    const a=visible.get(edge.from),b=visible.get(edge.to);
+    const delta=b[0]-a[0];
+    const x1=a[0]+Math.sign(delta)*96,x2=b[0]-Math.sign(delta)*98;
+    const y1=delta?a[1]:a[1]+Math.sign(b[1]-a[1])*24;
+    const y2=delta?b[1]:b[1]-Math.sign(b[1]-a[1])*24;
+    return '<path class="'+edge.type+'" d="M'+x1+' '+y1+' C'+((x1+x2)/2)+' '+y1+' '+((x1+x2)/2)+' '+y2+' '+x2+' '+y2+'" marker-end="url(#graph-arrow)"/>';
+  }).join('');
+  const nodes=[state.center,...[...visible.keys()].filter(id=>id!==state.center)];
+  canvas.innerHTML='<svg viewBox="0 0 '+width+' '+height+'" aria-hidden="true"><defs>'+
+    '<marker id="graph-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">'+
+    '<path d="M0 0 L6 3 L0 6 Z"/></marker></defs>'+lineMarkup+'</svg>'+
+    nodes.map(id=>'<button type="button" class="graph-node" data-action="study-select:'+id+'" aria-pressed="'+(state.selected===id)+'">'+esc(byId.get(id).title)+'</button>').join('');
+  canvas.style.width=width*state.zoom+'px';
+  canvas.style.height=height*state.zoom+'px';
+  for (const node of canvas.querySelectorAll('.graph-node')) {
+    const [x,y]=visible.get(node.dataset.action.split(':')[1]);
+    node.style.left=x/width*100+'%';node.style.top=y/height*100+'%';
+    node.style.width=192*state.zoom+'px';
+  }
+  if (state.centerOnDraw) {
+    state.x=Math.max(0,(canvas.offsetWidth-viewport.clientWidth)/2);
+    state.y=Math.max(0,(canvas.offsetHeight-viewport.clientHeight)/2);
+    state.centerOnDraw=false;
+  }
+  viewport.scrollTo(state.x,state.y);
+  const selected=byId.get(state.selected);
+  const count=type=>edges.filter(type).length;
+  const sourceCount=count(e=>e.to===selected.id&&e.type==='prerequisite');
+  const targetCount=count(e=>e.from===selected.id&&e.type==='prerequisite');
+  root.querySelector('.graph-info').innerHTML='<div class="row between"><div><h2>'+esc(selected.title)+'</h2>'+
+    '<p class="muted">'+sourceCount+' előfeltétel · '+targetCount+' ráépülő fogalom</p></div><div class="actions">'+
+    link('Szócikk megnyitása',articlePath(selected),'button primary')+
+    (state.center!==selected.id?button('Környezet megnyitása','study-center'):'')+'</div></div>'+
+    (seen.size===1?'<p class="muted">A beállított szűrőkkel nincs kapcsolat ehhez a fogalomhoz.</p>':'')+
+    (seen.size>visible.size?'<p class="muted">A térkép '+visible.size+' fogalmat mutat. A listanézetben mind a '+seen.size+' elérhető.</p>':'');
+  root.querySelector('[data-graph-list]').innerHTML=rows(allowed.filter(e=>seen.has(e.from)&&seen.has(e.to)).map(e=>
+    link(byId.get(e.from).title,articlePath(byId.get(e.from)))+
+    (e.type==='prerequisite'?' <span>előfeltétele ennek:</span> ':' <span>hivatkozik erre:</span> ')+
+    link(byId.get(e.to).title,articlePath(byId.get(e.to)))));
+  if (focusId) canvas.querySelector('[data-action="study-select:'+focusId+'"]')?.focus({preventScroll:true});
+}
+
+function graphAction(action,id) {
+  const {root,state,first}=graphView;
+  if (action==='study-fullscreen') {
+    const current=root.closest('dialog');
+    if (current) return current.close();
+    const placeholder=document.createComment('Fogalmi gráf helye');
+    const expanded=document.createElement('dialog');
+    const control=root.querySelector('[data-action="study-fullscreen"]');
+    expanded.className='graph-expanded';
+    expanded.setAttribute('aria-label','Fogalmi gráf teljes nézete');
+    root.before(placeholder);
+    expanded.append(root);
+    main.append(expanded);
+    expanded.addEventListener('close',()=>{
+      placeholder.replaceWith(root);
+      expanded.remove();
+      control.textContent='Teljes képernyő';
+      control.focus({preventScroll:true});
+    },{once:true});
+    control.textContent='Kilépés a teljes képernyőből';
+    expanded.showModal();
+    control.focus({preventScroll:true});
+    return;
+  }
+  if (action==='study-select') state.selected=id;
+  if (action==='study-center') {
+    state.center=state.selected;
+    state.centerOnDraw=true;
+  }
+  if (action==='study-zoom') {
+    if (id==='reset') {
+      Object.assign(state,{selected:first,center:first,filter:'all',depth:1,zoom:1,centerOnDraw:true});
+      root.querySelector('[name="filter"]').value='all';
+      root.querySelector('[name="depth"]').value='1';
+    } else {
+      state.zoom=Math.max(.65,Math.min(2,state.zoom+(id==='in'?.2:-.2)));
+      state.centerOnDraw=true;
+    }
+  }
+  drawGraph(action==='study-select'?id:undefined);
+}
+function graphSearch(query) {
+  const normalize=value=>value.toLocaleLowerCase('hu').normalize('NFD').replace(/\p{M}/gu,'');
+  const q=normalize(query.trim());
+  if (!q) return;
+  const {state,byId}=graphView;
+  const items=[...byId.values()];
+  const match=items.find(a=>normalize(a.title)===q)||items.find(a=>normalize(a.title).includes(q));
+  if (!match) return tell('Erre a kifejezésre nincs fogalom a tudástárban.');
+  state.selected=state.center=match.id;
+  state.centerOnDraw=true;
+  drawGraph(match.id);
+}
+document.addEventListener('change',event=>{
+  if (!graphView?.root.contains(event.target) || !['depth','filter'].includes(event.target.name)) return;
+  graphView.state[event.target.name]=event.target.name==='depth'?Number(event.target.value):event.target.value;
+  drawGraph();
+});
+
+const learningPath=(wiki,article,index=0)=>wikiPath(wiki)+'/learning?article='+article+'&exercise='+index;
+const practiceKey=(article,version,index)=>[article,version,index].join('|');
+function readingCheckpoint(position,article) {
+  if (position?.article!==article.id||position.version!==article.head) return null;
+  try {return JSON.parse(position.point);} catch {return null;}
+}
+async function learningScreen(wiki, articles, jobs, positions, confidence, query) {
+  const published=articles.filter(a=>a.head);
+  if (!published.length) return heading('Tanulási útvonal')+empty('Még nincs olvasható szócikk','A tanulási útvonal a publikált szócikkekkel indul.');
+  const ordered=prerequisiteOrder(published,await graphRelations(wiki,articles));
+  const read=ordered.filter(a=>a.done).length;
+  const recommended=ordered.find(a=>!a.done);
+  const reading=positions.find(p=>p.mode==='reader');
+  const saved=positions.find(p=>p.mode==='practice');
+  const lastArticle=published.find(a=>readingCheckpoint(reading,a));
+  const selected=published.find(a=>a.id===query.get('article'))||
+    published.find(a=>readingCheckpoint(saved,a))||recommended||ordered[0];
+  const detail=await api(wikiApi(wiki.id,'/articles/'+selected.id));
+  const exercises=detail.content.exercises;
+  const savedPoint=readingCheckpoint(saved,selected);
+  const requested=Number(query.get('exercise')??savedPoint?.index??0);
+  const index=Number.isInteger(requested)&&requested>=0&&requested<exercises.length?requested:0;
+  const practice=exercises[index];
+  const attempts=jobs.filter(j=>j.kind==='assess'&&j.context===selected.id&&j.revision===detail.version);
+  const verified=attempts.filter(j=>j.status==='completed'&&!j.assisted&&JSON.parse(j.result).correct);
+  const level=confidence.find(value=>value.article===selected.id)?.level??'';
+  const attemptList=attempts.filter(j=>j.exercise===index);
+  const latest=attemptList.at(-1);
+  const resume=lastArticle||recommended||ordered[0];
+  const practiceResume=saved&&published.find(a=>readingCheckpoint(saved,a));
+  const resumeHref=practiceResume?learningPath(wiki.id,practiceResume.id,JSON.parse(saved.point).index):articlePath(resume);
+  return heading('Tanulási útvonal',wiki.title,link('Folytatás',resumeHref,'button primary'))+
+    '<div class="learning-grid"><section class="surface stack"><div class="row between"><h2>Ajánlott sorrend</h2>'+
+    '<span class="muted small">'+read+' / '+ordered.length+' elolvasva</span></div>'+
+    '<progress class="progress" aria-label="Olvasási haladás" max="'+ordered.length+'" value="'+read+'"></progress>'+
+    '<ol class="study-order">'+ordered.map(a=>'<li'+(a.id===selected.id?' class="selected"':'')+'><div>'+
+      link(a.title,articlePath(a))+'<p class="small muted">'+(a.done?'Elolvasva':a.id===lastArticle?.id?'Olvasás folyamatban':
+        a.id===recommended?.id?'Ajánlott következő lépés':'Szabadon megnyitható')+'</p></div>'+
+      link('Gyakorlás',learningPath(wiki.id,a.id),'button quiet')+'</li>').join('')+'</ol></section>'+
+    '<div class="stack"><section class="surface stack"><h2>Haladás és gyakorlás</h2>'+
+      '<div class="study-stats"><div><strong>'+read+'/'+ordered.length+'</strong><span>Elolvasott szócikk</span></div>'+
+      '<div><strong>'+new Set(verified.map(j=>j.exercise)).size+'/'+exercises.length+'</strong><span>Önállóan megoldott feladat ebben a szócikkben</span></div></div>'+
+      '<form class="row" data-form="confidence"><input type="hidden" name="article" value="'+selected.id+'">'+
+      '<label>Önértékelés<select name="level">'+[['','Nincs megadva'],['unsure','Bizonytalan'],['developing','Gyakorolnom kell'],['confident','Magabiztos']].map(([value,label])=>
+        '<option value="'+value+'"'+(value===level?' selected':'')+'>'+label+'</option>').join('')+
+      '</select></label><button>Mentés</button></form></section>'+
+    '<section class="surface stack" aria-labelledby="practice-title" data-practice-article="'+selected.id+'" data-practice-version="'+detail.version+'" data-practice-index="'+index+'">'+
+    '<div class="row between"><div><h2 id="practice-title">Gyakorlófeladat</h2><p class="muted">'+esc(selected.title)+'</p></div>'+
+    link('Szócikk megnyitása',articlePath(selected))+'</div>'+
+    (practice?renderPractice(wiki,selected,detail.version,practice,index,exercises.length,latest,attemptList):
+      '<p>Ehhez a szócikkhez még nincs elkülönített gyakorlófeladat. Az útvonalról bármelyik másik szócikk gyakorlása megnyitható.</p>')+
+    '</section></div></div>';
+}
+function renderPractice(wiki,article,version,exercise,index,total,latest,attempts) {
+  const key=practiceKey(article.id,version,index);
+  const feedback=latest?.result?JSON.parse(latest.result):null;
+  const choice=practiceDrafts.get(key)??(latest?.status==='failed'?latest.message:'')??'';
+  const actions=(index>0?link('Előző feladat',learningPath(wiki.id,article.id,index-1),'button quiet'):'')+
+    (index+1<total?link('Következő feladat',learningPath(wiki.id,article.id,index+1),'button quiet'):'');
+  return '<p class="small muted">'+(index+1)+' / '+total+' feladat</p><p class="practice-question">'+esc(exercise.question)+'</p>'+
+    '<form data-form="assess" class="stack"><input type="hidden" name="article" value="'+article.id+'">'+
+    '<input type="hidden" name="version" value="'+version+'"><input type="hidden" name="exercise" value="'+index+'">'+
+    (exercise.numeric?field('Válaszod','answer','required inputmode="decimal" maxlength="60" value="'+esc(choice)+'"'):
+      '<label>Válaszod<textarea name="answer" maxlength="4000" required>'+esc(choice)+'</textarea></label>')+
+    '<div><button class="primary">Válasz ellenőrzése</button></div></form>'+
+    (latest?'<div class="practice-feedback stack" role="status">'+
+      (feedback?'<strong>'+ (feedback.uncertain?'Bizonytalan értékelés':feedback.correct?'Helyes':'Még nem helyes')+'</strong><p>'+esc(feedback.feedback)+'</p>'+
+       (latest.assisted?'<p class="muted small">A megoldás megtekintése után küldött próbálkozás.</p>':''):
+        (latest.status==='failed'?'<strong>Az ellenőrzés nem sikerült</strong><p class="error">'+esc(latest.error)+'</p>'+
+          '<div>'+button('Ellenőrzés újrapróbálása','assistant-retry:'+latest.id)+'</div>':
+          status(latest.status)+(latest.status==='queued'||latest.expires && latest.expires<Date.now()/1000?
+            '<div>'+button('Ellenőrzés folytatása','assistant-run:'+latest.id)+'</div>':'')
+        ))+'</div>':'')+
+    (exercise.hint?'<details><summary>Segítség megjelenítése</summary><p>'+esc(exercise.hint)+'</p></details>':'')+
+    '<details data-solution="'+key+'"><summary>Megoldás megtekintése</summary><div>'+exercise.html+
+    '</div><p class="muted small">A megoldás megtekintése önmagában nem számít sikeres próbálkozásnak.</p></details>'+
+    (attempts.length?'<details><summary>Korábbi próbálkozások ('+attempts.length+')</summary>'+
+      rows(attempts.map(a=>'<p>'+esc(a.message)+'</p>'+status(a.status)+(a.result?'<p>'+esc(JSON.parse(a.result).feedback)+'</p>':'')))+'</details>':'')+
+    '<div class="actions">'+actions+'</div>';
+}
+function saveStudyPoint(workspace,point) {
+  if (!workspace || !point || !workspace.dataset.readerVersion || workspace.dataset.readerHistorical==='true') return;
+  clearTimeout(readingTimer);
+  const {readerWiki,readerArticle,readerVersion}=workspace.dataset;
+  const data={mode:'reader',article:readerArticle,version:readerVersion,point:{index:point.index??-1,
+    offset:point.offset??0,top:point.top},updated:Date.now()};
+  const encoded=JSON.stringify(data);
+  fetch(wikiApi(readerWiki,'/position'),{method:'POST',headers:{'content-type':'application/json'},body:encoded,keepalive:true}).catch(()=>{});
+}
+function rememberPractice(workspace) {
+  const form=workspace?.querySelector('[data-form="assess"]');
+  if (!form) return;
+  const {practiceArticle,practiceVersion,practiceIndex}=workspace.dataset;
+  const wiki=route().parts[1];
+  api(wikiApi(wiki,'/position'),{mode:'practice',article:practiceArticle,version:practiceVersion,point:{index:Number(practiceIndex),
+    offset:0,top:0},updated:Date.now()}).catch(()=>{});
+}
+document.addEventListener('input',event=>{
+  const form=event.target.closest('[data-form="assess"]');
+  if (form&&event.target.name==='answer') {
+    const {article,version,exercise}=Object.fromEntries(new FormData(form));
+    practiceDrafts.set(practiceKey(article,version,exercise),event.target.value);
+  }
+});
+document.addEventListener('toggle',event=>{
+  if (event.target.open && event.target.dataset?.solution) revealedSolutions.add(event.target.dataset.solution);
+},true);

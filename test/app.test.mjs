@@ -15,6 +15,9 @@ before(async()=>{
   for (const sql of (await readFile('drizzle/0000_lwiki.sql','utf8')).split('--> statement-breakpoint')) {
     await db.prepare(sql.trim()).run();
   }
+  for (const sql of (await readFile('drizzle/0001_study.sql','utf8')).split('--> statement-breakpoint')) {
+    await db.prepare(sql.trim()).run();
+  }
 });
 after(async()=>app?.dispose());
 const base='https://lwiki.test';
@@ -112,4 +115,66 @@ test('rendering rejects script, events and javascript URLs',()=>{
   const html=sanitize('<h1>Title</h1><p onclick="alert(1)">Text<a href="javascript:alert(1)">link</a><script>hidden</script></p>');
   assert.equal(html,'<h2>Title</h2><p>Textlink</p>');
   assert.equal(safeUrl('https://user@example.com/'),null);
+});
+
+test('assistant uses targeted execution and a fixed article revision; edits are versioned and conflict safe',async()=>{
+  const {id}=await result('/api/wikis',{title:'Assistant',scope:'Célzott próba.'},201);
+  const root='/api/wikis/'+id;
+  await result(root+'/plan',{plan,approve:true});
+  const first=await result(root+'/jobs/claim',{});
+  await finish(root,first,content,[url]);
+  const {articles}=await result(root);
+  const a=articles[0];
+  const selection='fogalom';
+  const ask=await result(root+'/ask',{article:a.id,version:a.head,question:'Mit jelent?',selection},201);
+  const queued=(await result(root)).jobs.find(j=>j.id===ask.id);
+  assert.equal(queued.message,'Mit jelent?');
+  assert.equal(queued.revision,a.head);
+  const explanation=await result(root+'/jobs/claim',{id:ask.id});
+  assert.equal(explanation.id,ask.id);
+  assert.equal(JSON.parse(explanation.request.input).task.selection,selection);
+  assert.equal(explanation.request.research,false);
+  await finish(root,explanation,{answer:'Ellenőrzött tesztválasz.',sources:[]});
+  assert.equal((await result(root+'/articles/'+a.id)).versions.length,1);
+  const startEdit=async()=>{
+    const job=await result(root+'/ask',{article:a.id,version:a.head,question:'Bővítsd a szócikket.',edit:true},201);
+    return result(root+'/jobs/claim',{id:job.id});
+  };
+  const edit=await startEdit();
+  const competing=await startEdit();
+  const changed={...content,summary:'Célzottan módosított összefoglaló.'};
+  await finish(root,edit,changed,[url]);
+  await result(root+'/jobs/'+competing.id+'/complete',{lease:competing.lease,model:'gpt-6-luna',response:content,citations:[url]},409);
+  const updated=await result(root+'/articles/'+a.id);
+  assert.equal(updated.versions.length,2);
+  assert.equal(updated.content.summary,changed.summary);
+  assert.equal(JSON.parse((await result(root)).jobs.find(j=>j.id===edit.id).result).previous,a.head);
+});
+
+test('practice attempts and reading position are separate from reading and confidence',async()=>{
+  const {id}=await result('/api/wikis',{title:'Gyakorlás',scope:'Tesztelt gyakorlatok.'},201);
+  const root='/api/wikis/'+id;
+  await result(root+'/plan',{plan,approve:true});
+  const job=await result(root+'/jobs/claim',{});
+  await finish(root,job,{...content,exercises:[...content.exercises,{question:'Magyarázd meg az okot!',answer:'Egy szöveges megoldás.'}]},[url]);
+  const [a]= (await result(root)).articles;
+  const practice={article:a.id,version:a.head,exercise:0};
+  await result(root+'/assess',{...practice,answer:'rossz'},400);
+  const ratio=await result(root+'/assess',{...practice,answer:'42,0',assisted:true},201);
+  assert.equal(ratio.complete,true);
+  const open=await result(root+'/assess',{...practice,exercise:1,answer:'Az okot indoklom.'},201);
+  const assessment=await result(root+'/jobs/claim',{id:open.id});
+  assert.equal(assessment.request.research,false);
+  await finish(root,assessment,{correct:true,uncertain:true,feedback:'Nem ellenőrizhető teljesen.'});
+  const now=Date.now();
+  const point={index:5,offset:12,top:513};
+  await result(root+'/position',{...practice,mode:'reader',point,updated:now});
+  await result(root+'/position',{...practice,mode:'reader',point:{index:1,offset:0,top:0},updated:now-1000});
+  await result(root+'/confidence',{article:a.id,level:'confident'});
+  const saved=await result(root);
+  assert.equal(saved.articles[0].done,0);
+  assert.deepEqual(JSON.parse(saved.positions[0].point),point);
+  assert.equal(saved.confidence[0].level,'confident');
+  assert.equal(saved.jobs.find(j=>j.id===ratio.id).assisted,true);
+  assert.equal(JSON.parse(saved.jobs.find(j=>j.id===open.id).result).correct,false);
 });
