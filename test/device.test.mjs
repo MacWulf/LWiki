@@ -11,20 +11,25 @@ test('device restricts origin, pairing token and model before invoking a job',as
   t.after(()=>server.close());
   const {request, Agent}=await import('node:http');
   const agent=new Agent({keepAlive:false});
-  const send=(path,{method='POST',host='127.0.0.1:5532',site=origin,pair=code,body={}}={})=>
+  const send=(path,{method='POST',host='127.0.0.1:5532',site=origin,pair=code,body={},privateNetwork=false}={})=>
     new Promise((resolve,reject)=>{
       const req=request({host:'127.0.0.1',port:server.address().port,path,method,agent,
-        headers:{Host:host,Origin:site,'content-type':'application/json','x-lwiki-pair':pair}},res=>{
+        headers:{Host:host,Origin:site,'content-type':'application/json','x-lwiki-pair':pair,...(privateNetwork?{'access-control-request-private-network':'true'}:{})}},res=>{
         res.resume();
-        res.on('end',()=>resolve({status:res.statusCode,cors:res.headers['access-control-allow-origin']}));
+        res.on('end',()=>resolve({status:res.statusCode,cors:res.headers['access-control-allow-origin'],privateNetwork:res.headers['access-control-allow-private-network']}));
       });req.on('error',reject);req.end(JSON.stringify(body));
     });
   assert.equal((await send('/health',{site:'https://another.example'})).status,403);
   assert.equal((await send('/health',{host:'another.example'})).status,403);
   assert.equal((await send('/health',{pair:'bad'})).status,401);
-  assert.deepEqual(await send('/health',{method:'OPTIONS'}),{status:204,cors:origin});
+  assert.deepEqual(await send('/health',{method:'OPTIONS'}),{status:204,cors:origin,privateNetwork:undefined});
   assert.equal((await send('/run',{body:{model:'other'}})).status,400);
   assert.equal((await send('/run',{body:{kind:'plan',model:'gpt-6-luna',instructions:'x',input:'y',
     schema:{type:'object',additionalProperties:false}}})).status,200);
-  assert.equal(calls,1);
+  assert.deepEqual(await send('/health',{method:'OPTIONS',privateNetwork:true}),{status:204,cors:origin,privateNetwork:'true'});
+  for (const kind of ['ask','edit','assess']) {
+    assert.equal((await send('/run',{body:{kind,model:'gpt-6-luna',instructions:'x',input:'y',
+      schema:{type:'object',additionalProperties:false}}})).status,200);
+  }
+  assert.equal(calls,4);
 });

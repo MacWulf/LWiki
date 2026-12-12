@@ -2,12 +2,12 @@
 const main = document.querySelector('#content');
 const dialog = document.querySelector('#connection');
 const notice = document.querySelector('#notifications');
-const deviceUrl = 'http://127.0.0.1:5533';
-let relayWindow;
+const localDevice='http://127.0.0.1:5532';
+const localRelay='http://127.0.0.1:5533';
+let relayFrame,relayReady,deviceTransport;
 const awaiting=new Map();
-let relayReady;
 window.addEventListener('message',event=>{
-  if(event.origin!==deviceUrl || event.source!==relayWindow)return;
+  if(event.origin!==localRelay || event.source!==relayFrame?.contentWindow)return;
   if(event.data?.ready){relayReady?.();return;}
   awaiting.get(event.data?.id)?.(event.data);
 });
@@ -20,7 +20,7 @@ let pendingConnection;
 let persistedReading;
 const assistantDrafts=new Map();
 const assistantSelections=new Map();
-const readerWide=matchMedia('(min-width:1200px)');
+const readerWide=matchMedia('(min-width:761px)');
 const readerLayouts={wide:{index:true,companion:'outline'},compact:{index:false,companion:null}};
 const expandedIndex=new Map();
 const viewPositions=new Map();
@@ -55,29 +55,68 @@ async function api(url,body) {
   if (!response.ok) throw Error(result.error || 'A művelet nem sikerült.');
   return result;
 }
-function openRelay() {
-  if(relayWindow && !relayWindow.closed) return Promise.resolve();
-  relayWindow=window.open(deviceUrl+'/', 'lwiki-device', 'popup,width=520,height=390');
-  if(!relayWindow) return Promise.reject(Error('Engedélyezd az LWiki helyi eszközablakának megnyitását.'));
+async function directDevice(path,code,body) {
+  let response;
+  try {
+    response=await fetch(localDevice+path,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
+      targetAddressSpace:'loopback',signal:AbortSignal.timeout(path==='/run'?151000:5000),
+      headers:{'content-type':'application/json','x-lwiki-pair':code},body:JSON.stringify(body)});
+  } catch {
+    throw Error('A helyi AI-eszköz nem érhető el ezen a böngészőlapon.');
+  }
+  const result=await response.json();
+  if (!response.ok) throw Object.assign(Error(result.error||'A helyi AI-eszköz hibát jelzett.'),{deviceStatus:response.status});
+  return result;
+}
+function ensureRelayFrame() {
+  if (relayFrame) return Promise.resolve();
   return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{relayReady=null;relayWindow=null;reject(Error('A helyi eszközablak nem válaszolt. Ellenőrizd az adaptert.'));},12000);
-    relayReady=()=>{clearTimeout(timer);relayReady=null;resolve();};
+    const frame=document.createElement('iframe');
+    frame.hidden=true;frame.title='LWiki helyi eszközkapcsolat';frame.src=localRelay+'/';
+    frame.setAttribute('allow','loopback-network');
+    relayFrame=frame;
+    const timeout=setTimeout(()=>{
+      relayReady=null;relayFrame=null;frame.remove();
+      reject(Error('Indítsd el az AI-eszközt, és engedélyezd a helyi kapcsolatot, ha a böngésző kéri.'));
+    },4500);
+    relayReady=()=>{clearTimeout(timeout);relayReady=null;resolve();};
+    document.body.append(frame);
   });
 }
-function device(path,code,body) {
-  if(!relayWindow || relayWindow.closed) return Promise.reject(Error('Az eszközablak bezárult. Csatlakozz újra.'));
+function frameDevice(path,code,body) {
   return new Promise((resolve,reject)=>{
     const id=crypto.randomUUID();
-    const timer=setTimeout(()=>{awaiting.delete(id);reject(Error('A helyi eszközadapter nem válaszolt.'));},path==='/run'?160000:8000);
+    const timeout=setTimeout(()=>{awaiting.delete(id);reject(Error('A helyi AI-eszköz nem válaszolt.'));},path==='/run'?160000:6000);
     awaiting.set(id,({ok,result})=>{
-      clearTimeout(timer);awaiting.delete(id);
-      if(ok)resolve(result);else reject(Error(result.error || 'Az eszközön a kérés meghiúsult.'));
+      clearTimeout(timeout);awaiting.delete(id);
+      if(ok)resolve(result);else reject(Error(result.error||'A helyi AI-eszköz hibát jelzett.'));
     });
-    relayWindow.postMessage({id,path,code,body},deviceUrl);
+    relayFrame.contentWindow.postMessage({id,path,code,body},localRelay);
   });
+}
+async function checkDevice(code) {
+  if (deviceTransport) {
+    try {return await deviceTransport('/health',code,{});}
+    catch(error) {
+      deviceTransport=null;
+      if (error.deviceStatus) throw error;
+    }
+  }
+  try {
+    const value=await directDevice('/health',code,{});
+    deviceTransport=directDevice;
+    return value;
+  } catch(error) {
+    if (error.deviceStatus) throw error;
+  }
+  await ensureRelayFrame();
+  const value=await frameDevice('/health',code,{});
+  deviceTransport=frameDevice;
+  return value;
 }
 function setPair(code) {
   pairing=code;
+  if (!code) deviceTransport=null;
   if (code) sessionStorage.setItem('lwiki.device',code);
   else sessionStorage.removeItem('lwiki.device');
 }
@@ -184,12 +223,14 @@ function reader(wiki,articles,detail,jobs) {
   const prerequisites=new Set(JSON.parse(current?.requires||'[]'));
   const published=articles.filter(a=>a.head);
   const related=(label,items)=>items.length?'<section><h3>'+label+'</h3>'+rows(items.map(a=>link(a.title,articlePath(a))))+'</section>':'';
-  const toggle=(label,panel,controls)=>'<button type="button" class="quiet" data-action="reader-panel:'+panel+'" aria-controls="'+controls+'" aria-expanded="false">'+label+'</button>';
+  const toggle=(label,panel,controls,icon)=>'<button type="button" class="quiet" data-action="reader-panel:'+panel+
+    '" aria-controls="'+controls+'" aria-expanded="false"><span class="panel-icon" aria-hidden="true">'+icon+'</span>'+label+'</button>';
   return '<div class="reader-workspace" data-reader-wiki="'+esc(wiki.id)+'" data-reader-article="'+esc(article.id)+
     '" data-reader-version="'+esc(version)+'" data-reader-historical="'+(version!==article.head)+'">'+
     '<div class="reader-toolbar" role="group" aria-label="Olvasópanel vezérlők">'+
-      toggle('Szócikkek','index','reader-index')+toggle('Tartalomjegyzék','outline','reader-outline')+
-      toggle('Asszisztens','assistant','reader-assistant')+'</div>'+
+      '<div class="reader-left-tools">'+toggle('Szócikkek','index','reader-index','‹')+'</div>'+
+      '<div class="reader-right-tools">'+toggle('Tartalomjegyzék','outline','reader-outline','›')+
+      toggle('Asszisztens','assistant','reader-assistant','✦')+'</div></div>'+
     '<div class="reader-grid">'+
       '<aside id="reader-index" class="rail reader-index" aria-labelledby="reader-index-title" tabindex="-1" hidden>'+
       '<div class="reader-rail-heading"><h2 id="reader-index-title">Szócikkek</h2>'+button('Bezárás','reader-panel:index','quiet compact-close')+'</div>'+
@@ -251,8 +292,17 @@ function assistantContent(wiki,jobs,articles,article,version) {
     '<p class="small muted" data-assist-selection'+(selection?'':' hidden')+'>'+esc(selection?'Kijelölve: '+selection:'')+'</p>'+
     field('Üzenet','question','maxlength="1600" required value="'+esc(restoredDraft)+'" placeholder="Kérdés vagy módosítási kérés"')+
     (article&&article.head===version?'<label class="assistant-edit"><input type="checkbox" name="edit"> Szócikk módosítása</label>':'')+
-    '<div class="actions"><button class="primary">Küldés</button>'+
-    (!pairing||!relayWindow||relayWindow.closed?button('AI-eszköz csatlakoztatása','pair'):'')+'</div></form>';
+    '<div class="actions"><button class="primary">Küldés</button></div></form>'+
+    (!pairing?inlineDevice(wiki.id):'');
+}
+function inlineDevice(wikiId) {
+  const waiting=pendingConnection?.id===wikiId;
+  return '<details class="assistant-connect"'+(waiting?' open':'')+'><summary>AI-eszköz csatlakoztatása</summary>'+
+    '<form class="stack" data-form="device-inline"><p class="small muted">'+(waiting?'A kérésed mentve van. Csatlakoztatás után elindul.':
+      'Az AI-feladatokat a gépeden futó LWiki AI-eszköz végzi.')+'</p>'+
+    '<p class="small">Indítsd el az LWiki AI-eszközt, jelentkezz be a ChatGPT-fiókoddal, majd add meg az eszköz által kiírt kódot.</p>'+
+    field('Párosítási kód','code','required type="password" maxlength="96" autocomplete="off" spellcheck="false"')+
+    '<div><button class="primary">Csatlakoztatás</button></div><p data-device-status class="small" role="status"></p></form></details>';
 }
 function assistant(wiki,jobs,articles,article) {
   return heading('Asszisztens','')+'<div class="surface narrow stack">'+
@@ -266,7 +316,10 @@ function syncReaderPanels(workspace) {
   for (const panel of ['index','outline','assistant']) {
     const open=panel==='index'?layout.index:layout.companion===panel;
     workspace.querySelector('#reader-'+panel).hidden=!open;
-    workspace.querySelector('.reader-toolbar [data-action="reader-panel:'+panel+'"]').setAttribute('aria-expanded',open);
+    const toggle=workspace.querySelector('.reader-toolbar [data-action="reader-panel:'+panel+'"]');
+    toggle.setAttribute('aria-expanded',open);
+    const icon=toggle.querySelector('.panel-icon');
+    if (panel!=='assistant') icon.textContent=panel==='index'?(open?'‹':'›'):(open?'›':'‹');
   }
 }
 function readingPosition(workspace) {
@@ -461,6 +514,8 @@ async function render() {
 }
 function connect(after) {
   if (after) pendingConnection=after;
+  const {parts}=route();
+  if (['article','assistant','learning'].includes(parts[2])) return render();
   dialog.querySelector('form').reset();
   dialog.querySelector('#connect-status').textContent=after?'A kérésed mentve van. Csatlakoztatás után elindul.':'';
   if (!dialog.open) dialog.showModal();
@@ -471,19 +526,16 @@ async function run(id,target=null) {
     else tell('Már fut feldolgozás ezen a böngészőlapon.');
     return;
   }
-  if (!pairing || !relayWindow || relayWindow.closed) {
-    if (pairing) setPair(null);
-    connect({id,target});
-    return;
-  }
+  if (!pairing) return connect({id,target});
   const code=pairing;
   const state={id,stop:false,executed:0,pending:new Set()};
   work=state;
   try {
-    try { await device('/health',code,{}); }
-    catch {
+    try { await checkDevice(code); }
+    catch(error) {
       setPair(null);
-      connect({id,target});
+      await connect({id,target});
+      tell(error.message);
       return;
     }
     const refresh=()=>route().parts[1]===id&&render();
@@ -493,7 +545,7 @@ async function run(id,target=null) {
         if (!j) return;
         refresh();
         try {
-          const outcome=await device('/run',code,j.request);
+          const outcome=await deviceTransport('/run',code,j.request);
           await api(wikiApi(id,'/jobs/'+j.id+'/complete'),{ lease:j.lease,...outcome });
           state.executed++;
         } catch(error) {
@@ -528,23 +580,24 @@ async function finishImport(progress) {
 document.addEventListener('submit',async event=>{
   const form=event.target;
   const type=form.dataset.form;
-  if (form===dialog.querySelector('form')) {
-    if (event.submitter?.value!=='connect') return;
+  if (form===dialog.querySelector('form')||type==='device-inline') {
+    const modal=form===dialog.querySelector('form');
+    if (modal&&event.submitter?.value!=='connect') return;
     event.preventDefault();
     const code=new FormData(form).get('code').trim();
-    const message=dialog.querySelector('#connect-status');
+    const message=form.querySelector('[data-device-status], #connect-status');
     event.submitter.disabled=true;message.textContent='Kapcsolódás…';
     try {
-      await openRelay();
-      await device('/health',code,{});
+      await checkDevice(code);
       setPair(code);
       const deferred=pendingConnection;
       pendingConnection=null;
-      dialog.close();tell('AI-eszköz csatlakoztatva.');
+      if (modal) dialog.close();
+      tell('AI-eszköz csatlakoztatva.');
       if (deferred) await run(deferred.id,deferred.target);
       else render();
     } catch (error) {
-      if (dialog.open) message.textContent=error.message;
+      if (message.isConnected) message.textContent=error.message;
       else tell(error.message);
     }
     finally { event.submitter.disabled=false; }

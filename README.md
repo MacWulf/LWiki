@@ -11,11 +11,11 @@ A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A Luna
 1. Telepítsd a Node.js 22.12 vagy újabb verzióját és a Git klienst. Klónozd a repót, és válts a `develop` ágra.
 2. Az első indítás előtt futtasd a `node device/bootstrap.mjs` parancsot. Ez az OpenAI hozzárögzített SIWC DevKitjét készíti elő.
 3. Futtasd a `node device/start.mjs https://lwiki.cosmicgiant128.chatgpt.site` parancsot. Nyisd meg az adapter által jelzett helyi bejelentkezési lapot, majd lépj be a ChatGPT-fiókoddal.
-4. Az LWiki felületén válaszd a **Beállítások → Csatlakoztatás** műveletet, és add meg az adapter párosítási kódját. A böngészőnek meg kell tudnia nyitni az LWiki helyi eszközablakát.
+4. Az LWiki felületén válaszd a **Beállítások → Csatlakoztatás** műveletet, és add meg az adapter párosítási kódját. Ha a böngésző engedélyt kér a helyi eszközkapcsolathoz, engedélyezd az LWiki oldalának.
 5. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást. A kész szócikkek azonnal olvashatók.
 
 Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha a böngészőlap még nincs
-csatlakoztatva, az LWiki elmenti az üzenetet, és a párosítás után automatikusan folytatja. A várakozó vagy sikertelen
+csatlakoztatva, az LWiki elmenti az üzenetet, és a jobb oldali panelről elérhető párosítás után automatikusan folytatja. A várakozó vagy sikertelen
 üzenetnél az állapot és az indítás vagy újrapróbálás is látszik.
 
 A helyi adapter a ChatGPT-hozzáférést az éppen futó folyamat memóriájában tartja. Az adapter bezárásakor a megújító hozzáférést visszavonja. Az LWiki a várakozó feladatokat a Sites-on tárolja. Az adapter leállása vagy az ablak bezárása után az időkorlátot elért feladat újra foglalható. Az olvasás, a keresés, a könyvjelző és az import adapter nélkül is elérhető.

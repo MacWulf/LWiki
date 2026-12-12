@@ -18,6 +18,9 @@ export function deviceServer({origin,code,run,ready}) {
     res.setHeader('vary','Origin');
     if (!['/health','/run'].includes(req.url)) return send(404,{error:'Ismeretlen végpont.'});
     if (req.method==='OPTIONS') {
+      if (req.headers['access-control-request-private-network']==='true') {
+        res.setHeader('access-control-allow-private-network','true');
+      }
       res.writeHead(204,{'access-control-allow-methods':'POST','access-control-allow-headers':'content-type,x-lwiki-pair'});
       return res.end();
     }
@@ -40,7 +43,7 @@ export function deviceServer({origin,code,run,ready}) {
       }
       let job;
       try{job=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{throw fail(400,'Érvénytelen AI-kérés.');}
-      if (!['plan','article','ask'].includes(job?.kind) || job.model!=='gpt-6-luna' ||
+      if (!['plan','article','ask','edit','assess'].includes(job?.kind) || job.model!=='gpt-6-luna' ||
           typeof job.input!=='string' || typeof job.instructions!=='string' ||
           job.schema?.type!=='object' || job.schema.additionalProperties!==false) {
         throw fail(400,'A kért művelet vagy modell nem támogatott.');

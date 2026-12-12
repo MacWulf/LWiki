@@ -7,7 +7,7 @@ const maxBody=360000;
 export function relay(siteOrigin) {
   const script=`
     const site = ${JSON.stringify(siteOrigin)};
-    const peer=window.opener;
+    const peer=window.parent===window?window.opener:window.parent;
     const label=document.querySelector('[role=status]');
     if (!peer) label.textContent='Nyisd ezt az ablakot az LWiki · AI-eszköz csatlakoztatása gombbal.';
     window.addEventListener('message',async event=>{
@@ -29,12 +29,12 @@ export function relay(siteOrigin) {
   return createServer(async (req,res)=>{
     const send=(code,body,type='application/json')=>{
       res.writeHead(code,{'content-type':type+'; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer',
-        'content-security-policy':"default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"});
+        'content-security-policy':"default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors "+siteOrigin});
       res.end(body);
     };
     if(req.headers.host!=='127.0.0.1:5533')return send(403,'{}');
     if(req.method==='GET' && req.url==='/') return send(200,
-      '<!doctype html><meta charset=utf-8><title>LWiki AI-eszköz</title><h1>LWiki AI-eszköz</h1><p role="status">Kapcsolódás az LWikihez…</p><p>Tartsd nyitva ezt a lapot, amíg az AI-feladatok futnak.</p><script src="/relay.js" defer></script>','text/html');
+      '<!doctype html><meta charset=utf-8><title>LWiki AI-eszköz</title><h1>LWiki AI-eszköz</h1><p role="status">Kapcsolódás az LWikihez…</p><p>A kapcsolat állapota az LWiki felületén látható.</p><script src="/relay.js" defer></script>','text/html');
     if(req.method==='GET' && req.url==='/relay.js')return send(200,script,'text/javascript');
     if(req.method!=='POST' || req.headers.origin!==relayOrigin || !['/health','/run'].includes(req.url))return send(403,'{}');
     try{

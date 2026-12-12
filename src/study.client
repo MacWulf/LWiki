@@ -291,7 +291,8 @@ function renderPractice(wiki,article,version,exercise,index,total,latest,attempt
     '</div><p class="muted small">A megoldás megtekintése önmagában nem számít sikeres próbálkozásnak.</p></details>'+
     (attempts.length?'<details><summary>Korábbi próbálkozások ('+attempts.length+')</summary>'+
       rows(attempts.map(a=>'<p>'+esc(a.message)+'</p>'+status(a.status)+(a.result?'<p>'+esc(JSON.parse(a.result).feedback)+'</p>':'')))+'</details>':'')+
-    '<div class="actions">'+actions+'</div>';
+    '<div class="actions">'+actions+'</div>'+
+    (!pairing&&(!exercise.numeric||pendingConnection?.id===wiki.id)?inlineDevice(wiki.id):'');
 }
 function saveStudyPoint(workspace,point) {
   if (!workspace || !point || !workspace.dataset.readerVersion || workspace.dataset.readerHistorical==='true') return;
