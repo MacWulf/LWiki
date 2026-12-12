@@ -15,8 +15,10 @@ before(async()=>{
   for (const sql of (await readFile('drizzle/0000_lwiki.sql','utf8')).split('--> statement-breakpoint')) {
     await db.prepare(sql.trim()).run();
   }
-  for (const sql of (await readFile('drizzle/0001_study.sql','utf8')).split('--> statement-breakpoint')) {
-    await db.prepare(sql.trim()).run();
+  for (const name of ['0001_study.sql','0002_device.sql']) {
+    for (const sql of (await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint')) {
+      await db.prepare(sql.trim()).run();
+    }
   }
 });
 after(async()=>app?.dispose());
@@ -177,4 +179,27 @@ test('practice attempts and reading position are separate from reading and confi
   assert.equal(saved.confidence[0].level,'confident');
   assert.equal(saved.jobs.find(j=>j.id===ratio.id).assisted,true);
   assert.equal(JSON.parse(saved.jobs.find(j=>j.id===open.id).result).correct,false);
+});
+
+test('Sites device exchange pairs only its live device and isolates jobs and results',async()=>{
+  const device='test-device-key-00000000001';
+  const other='test-device-key-00000000002';
+  async function poll(code,body) {
+    const response=await app.dispatchFetch(base+'/api/device-worker',{method:'POST',
+      headers:{'content-type':'application/json','x-lwiki-device':code},body:JSON.stringify(body)});
+    assert.equal(response.status,200,await response.clone().text());
+    return response.json();
+  }
+  assert.equal(await poll(device,{action:'claim'}),null);
+  await result('/api/device',{action:'health',code:device},200);
+  await result('/api/device',{action:'health',code:device},409,'bob');
+  await result('/api/device-worker',{action:'claim'},403);
+  const task={kind:'ask',model:'gpt-6-luna',input:'Cikk kérdés.',instructions:'Válaszolj.',schema:{type:'object'}};
+  const {id}=await result('/api/device',{action:'send',code:device,body:task},201);
+  assert.equal(await poll(other,{action:'claim'}),null);
+  assert.deepEqual(await poll(device,{action:'claim'}),{id,body:task});
+  assert.equal(await poll(device,{action:'claim'}),null);
+  await result('/api/device',{action:'result',id,code:device},403,'bob');
+  await poll(device,{action:'finish',id,result:{answer:'A válasz.'}});
+  assert.deepEqual(await result('/api/device',{action:'result',id,code:device}),{state:'done',result:{answer:'A válasz.'}});
 });

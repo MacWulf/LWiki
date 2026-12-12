@@ -3,14 +3,7 @@ const main = document.querySelector('#content');
 const dialog = document.querySelector('#connection');
 const notice = document.querySelector('#notifications');
 const localDevice='http://127.0.0.1:5532';
-const localRelay='http://127.0.0.1:5533';
-let relayFrame,relayReady,deviceTransport;
-const awaiting=new Map();
-window.addEventListener('message',event=>{
-  if(event.origin!==localRelay || event.source!==relayFrame?.contentWindow)return;
-  if(event.data?.ready){relayReady?.();return;}
-  awaiting.get(event.data?.id)?.(event.data);
-});
+let deviceTransport;
 const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
 const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés'};
 let sequence = 0;
@@ -68,51 +61,37 @@ async function directDevice(path,code,body) {
   if (!response.ok) throw Object.assign(Error(result.error||'A helyi AI-eszköz hibát jelzett.'),{deviceStatus:response.status});
   return result;
 }
-function ensureRelayFrame() {
-  if (relayFrame) return Promise.resolve();
-  return new Promise((resolve,reject)=>{
-    const frame=document.createElement('iframe');
-    frame.hidden=true;frame.title='LWiki helyi eszközkapcsolat';frame.src=localRelay+'/';
-    frame.setAttribute('allow','loopback-network');
-    relayFrame=frame;
-    const timeout=setTimeout(()=>{
-      relayReady=null;relayFrame=null;frame.remove();
-      reject(Error('Indítsd el az AI-eszközt, és engedélyezd a helyi kapcsolatot, ha a böngésző kéri.'));
-    },4500);
-    relayReady=()=>{clearTimeout(timeout);relayReady=null;resolve();};
-    document.body.append(frame);
-  });
-}
-function frameDevice(path,code,body) {
-  return new Promise((resolve,reject)=>{
-    const id=crypto.randomUUID();
-    const timeout=setTimeout(()=>{awaiting.delete(id);reject(Error('A helyi AI-eszköz nem válaszolt.'));},path==='/run'?160000:6000);
-    awaiting.set(id,({ok,result})=>{
-      clearTimeout(timeout);awaiting.delete(id);
-      if(ok)resolve(result);else reject(Error(result.error||'A helyi AI-eszköz hibát jelzett.'));
-    });
-    relayFrame.contentWindow.postMessage({id,path,code,body},localRelay);
-  });
+async function sitesDevice(path,code,body) {
+  if (path==='/health') return api('/api/device',{action:'health',code});
+  const {id}=await api('/api/device',{action:'send',code,body});
+  const deadline=Date.now()+165000;
+  while (Date.now()<deadline) {
+    await new Promise(resolve=>setTimeout(resolve,1400));
+    const {state,result}=await api('/api/device',{action:'result',id,code});
+    if (state==='done') return result;
+    if (state==='failed') throw Error(result.error||'A Luna-hívás sikertelen.');
+  }
+  throw Error('A helyi AI-eszköz nem küldött választ időben.');
 }
 async function checkDevice(code) {
   if (deviceTransport) {
     try {return await deviceTransport('/health',code,{});}
-    catch(error) {
-      deviceTransport=null;
-      if (error.deviceStatus) throw error;
-    }
+    catch {deviceTransport=null;}
   }
+  let missing;
+  try {
+    const value=await sitesDevice('/health',code,{});
+    deviceTransport=sitesDevice;
+    return value;
+  } catch(error) {missing=error;}
   try {
     const value=await directDevice('/health',code,{});
     deviceTransport=directDevice;
     return value;
   } catch(error) {
     if (error.deviceStatus) throw error;
+    throw missing;
   }
-  await ensureRelayFrame();
-  const value=await frameDevice('/health',code,{});
-  deviceTransport=frameDevice;
-  return value;
 }
 function setPair(code) {
   pairing=code;

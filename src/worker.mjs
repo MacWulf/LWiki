@@ -1,4 +1,5 @@
 import { store } from './store.mjs';
+import { exchange } from './device-exchange.mjs';
 import { check, escape, hash, json, markdown, safeUrl, sanitize, string } from './content.mjs';
 import { exportWiki,readArchive } from './archive.mjs';
 import { numericFeedback, storedExercises } from './study.mjs';
@@ -7,7 +8,7 @@ import page from './index.html';
 import css from './style.css';
 import client from './app.client';
 
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:5532; frame-src http://127.0.0.1:5533; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:5532; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 function asset(body,type) {
   return new Response(body,{headers:{ 'content-type':type+'; charset=utf-8','cache-control':'no-store',
     'content-security-policy':policy,'referrer-policy':'no-referrer','x-content-type-options':'nosniff' }});
@@ -116,9 +117,12 @@ async function api(request,url,data) {
 export default {
   async fetch(request,env) {
     const identity = env.LWIKI_DEV_OWNER || request.headers.get('oai-authenticated-user-id');
-    if (!identity) return json({error:'Jelentkezz be a privát tudástárhoz.'},401);
     const url = new URL(request.url);
     try {
+      if (['/api/device','/api/device-worker'].includes(url.pathname)) {
+        return await exchange(request,url,env,identity?await hash(identity):null);
+      }
+      if (!identity) return json({error:'Jelentkezz be a privát tudástárhoz.'},401);
       if (url.pathname === '/style.css') return asset(css,'text/css');
       if (url.pathname === '/app.js') return asset(client+'\n'+studyClient,'text/javascript');
       if (url.pathname === '/') return asset(page,'text/html');

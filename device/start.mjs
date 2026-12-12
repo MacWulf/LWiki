@@ -5,11 +5,24 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { deviceServer,pairing } from './server.mjs';
 import { relay } from './relay.mjs';
+import { siteDevice } from './sites-client.mjs';
+import { createInterface } from 'node:readline/promises';
 
 const origin=new URL(process.argv[2] || 'https://lwiki.cosmicgiant128.chatgpt.site');
 if (origin.protocol !== 'https:' || origin.href !== origin.origin+'/' || !origin.hostname.endsWith('.chatgpt.site')) {
   throw Error('A privát ChatGPT Site pontos HTTPS-címét add meg.');
 }
+let siteCredential=process.env.LWIKI_SITES_ACCESS;
+if (process.argv.includes('--sites-stdin')) {
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  const terminal=createInterface({input:process.stdin,terminal:false});
+  const reader=terminal[Symbol.asyncIterator]();
+  console.log('A privát Sites szolgáltatáskapcsolat adatára vár az eszköz.');
+  siteCredential=(await reader.next()).value?.trim();
+  terminal.close();
+  if (process.stdin.isTTY) process.stdin.setRawMode(false);
+}
+const background=new AbortController();
 const dir=resolve(process.env.LWIKI_DEVICE_DIR || '.device');
 const local=resolve(dir,'devkit');
 const imported=path=>import(pathToFileURL(resolve(local,path)));
@@ -24,14 +37,15 @@ catch(error) { if(error.code!=='EEXIST') throw error; }
 const code=pairing();
 const expire=AbortSignal.timeout(600000);
 let session, refresh, openai, authPage, available=false, running=0, closing;
-const relayServer=relay(origin.origin);
-const bridge=deviceServer({origin:origin.origin,code,ready:()=>available,run:infer});
+const relayServer=siteCredential?null:relay(origin.origin);
+const bridge=siteCredential?null:deviceServer({origin:origin.origin,code,ready:()=>available,run:infer});
 async function stop() {
   if(closing)return closing;
   closing=(async()=>{
     available=false;
-    bridge.close();
-    relayServer.close();
+    background.abort();
+    bridge?.close();
+    relayServer?.close();
     authPage?.close();
     if(session?.credentials?.refreshToken) {
       try { await revokeConnection(session); }
@@ -61,9 +75,14 @@ try {
   if (!session.scopes.includes('chatgpt.tokens.use.direct') || !session.credentials) throw Error('Az előfizetéses modellhasználat engedélye hiányzik.');
   const availableModels=await listModels(session.credentials.accessToken,AbortSignal.timeout(20000));
   if(!availableModels.some(entry=>entry.slug==='gpt-6-luna')) throw Error('A gpt-6-luna nem elérhető ezen a ChatGPT-fiókon.');
-  await new Promise((ok,reject)=>{bridge.once('error',reject);bridge.listen(5532,'127.0.0.1',ok);});
-  await new Promise((ok,reject)=>{relayServer.once('error',reject);relayServer.listen(5533,'127.0.0.1',ok);});
+  if (bridge) {
+    await new Promise((ok,reject)=>{bridge.once('error',reject);bridge.listen(5532,'127.0.0.1',ok);});
+    await new Promise((ok,reject)=>{relayServer.once('error',reject);relayServer.listen(5533,'127.0.0.1',ok);});
+  }
   available=true;
+  if (siteCredential) {
+    siteDevice({origin:origin.origin,credential:siteCredential,code,infer,signal:background.signal});
+  }
   console.log('LWiki: '+origin.origin);
   console.log('Párosítási kód: '+code);
 } catch(error) {
