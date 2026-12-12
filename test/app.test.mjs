@@ -36,7 +36,7 @@ const plan={overview:'Tesztelt terv.',items:[
   {title:'Kapcsolódó példa',objective:'Alkalmazás.',prerequisiteIndices:[0]}
 ]};
 const url='https://example.org/source';
-const content={summary:'A teszt összefoglalója.',sections:[{heading:'Részletek',body:'Egy **fogalom**. [[Árvíztűrő példa]]'}],
+const content={summary:'A teszt összefoglalója.',sections:[{heading:'Részletek',body:'Egy **fogalom**. [[Árvíztűrő példa]] [nem igazolt](https://bad.example/unverified)'}],
   sources:[{title:'Próbaforrás',url}],exercises:[{question:'Mi a válasz?',answer:'**42**'}]};
 async function finish(root,j,response,citations=[]){
   return result(root+'/jobs/'+j.id+'/complete',{lease:j.lease,model:'gpt-6-luna',response,citations});
@@ -66,13 +66,15 @@ test('owner isolation, approved plan, dependent execution, revision and export r
   await result(root+'/jobs/'+next.id+'/retry',{});
   const retry=await result(root+'/jobs/claim',{});
   assert.notEqual(retry.lease,next.lease);
-  await finish(root,retry,content,[url]);
+  await finish(root,retry,{...content,sources:[{title:'Nem igazolt',url:'https://bad.example/unverified'}]},[url]);
   const hits=await result('/api/search?q=arvizturo');
   assert.equal(hits[0].title,'Árvíztűrő példa');
   const {articles}=await result(root);
   const first=articles[0].id;
   const second=await result(root+'/articles/'+articles[1].id);
   assert.match(second.content.sections[0].html,new RegExp(first));
+  assert.doesNotMatch(second.content.sections[0].html,/bad\.example/);
+  assert.deepEqual(second.content.sources,[{title:'example.org',url}]);
   assert.equal((await result(root+'/sources')).length,1);
   await result(root+'/articles/'+first+'/learning',{field:'mark',value:true});
   assert.equal((await result('/api/bookmarks'))[0].id,first);
@@ -86,6 +88,11 @@ test('owner isolation, approved plan, dependent execution, revision and export r
   assert.equal((await result(root+'/articles/'+first)).content.summary,content.summary);
   const zipped=await request(root+'/export?format=crate');
   const imported=await result('/api/import?title=roundtrip',new Uint8Array(await zipped.arrayBuffer()),201);
+  await result('/api/wikis/'+imported.id,undefined,404);
+  await result('/api/import/'+imported.id,{},404,'bob');
+  const finished=await result('/api/import/'+imported.id,{});
+  assert.equal(finished.done,true);
+  assert.equal((await result('/api/import/'+imported.id,{})).done,true);
   const copy=await result('/api/wikis/'+imported.id);
   assert.equal(copy.articles.length,2);
   assert.equal(copy.articles[0].mark,1);

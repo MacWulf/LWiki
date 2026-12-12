@@ -1,5 +1,5 @@
 import { store } from './store.mjs';
-import { check, escape, hash, json, markdown, sanitize, string } from './content.mjs';
+import { check, escape, hash, json, markdown, safeUrl, sanitize, string } from './content.mjs';
 import { exportWiki,readArchive } from './archive.mjs';
 import page from './index.html';
 import css from './style.css';
@@ -17,6 +17,8 @@ async function requestJson(request) {
 }
 function formatArticle(detail, articles) {
   const titles = new Map(articles.filter(a=>a.head).map(a=>[a.title.toLowerCase(),a.id]));
+  const sourceUrls = new Set((detail.content.sources ?? []).map(s=>s.url));
+  const vettedLink = value => { const url=safeUrl(value); return sourceUrls.has(url) ? url : null; };
   function render(text) {
     const links = [];
     const source = text.replace(/\[\[([^\[\]\n]{1,140})\]\]/g,(_match,title)=>{
@@ -24,7 +26,7 @@ function formatArticle(detail, articles) {
       links.push({ key,title,id:titles.get(title.toLowerCase()) });
       return key;
     });
-    let html = markdown(source);
+    let html = markdown(source,vettedLink);
     for (const link of links) html = html.replace(link.key, () => link.id ?
       '<a href="#/wiki/' + detail.article.wiki + '/article/' + link.id + '">' + escape(link.title) + '</a>' : escape(link.title));
     return html;
@@ -44,10 +46,12 @@ async function api(request,url,data) {
   }
   if (collection === 'search' && read) return json(await data.search(url.searchParams.get('q')?.slice(0,240) ?? '',url.searchParams.get('wiki')));
   if (collection === 'bookmarks' && read) return json(await data.bookmarks());
+  if (collection === 'import' && read && !id) return json(await data.imports());
+  if (collection === 'import' && !read && id) return json(await data.advanceImport(id));
   if (collection === 'import' && !read) {
     check(Number(request.headers.get('content-length')) <= 24*1024*1024,'Túl nagy csomag.',413);
     const result = readArchive(new Uint8Array(await request.arrayBuffer()),url.searchParams.get('title') || 'Importált tudástár');
-    return json({ id:await data.importWiki(result.wiki,result.entries) },201);
+    return json(await data.beginImport(result.wiki,result.entries),201);
   }
   check(collection === 'wikis','Az oldal nem található.',404);
   if (!id) {

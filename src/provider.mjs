@@ -19,13 +19,23 @@ const schemas = {
   ask: object({ answer: text, sources: array(ref) }),
 };
 
-function sources(raw) {
+function evidenceKey(value) {
+  const url = new URL(value);
+  url.hash = '';
+  for (const key of [...url.searchParams.keys()]) if (key.startsWith('utm_')) url.searchParams.delete(key);
+  url.searchParams.sort();
+  url.pathname = url.pathname.replace(/\/$/,'') || '/';
+  return url.href;
+}
+function sources(raw,evidence) {
   check(Array.isArray(raw) && raw.length <= 20, 'Érvénytelen forráslista.');
-  return raw.map(source => {
-    const url = safeUrl(source?.url);
-    check(url, 'Csak érvényes HTTPS-forrásfogadás támogatott.');
-    return { title: string(source.title, 220), url };
-  });
+  const titles = new Map(raw.flatMap(item=>{
+    const url=safeUrl(item?.url);
+    return url && typeof item.title==='string' && item.title.trim() ?
+      [[evidenceKey(url),item.title.trim().slice(0,220)]] : [];
+  }));
+  const urls = new Map(evidence.map(safeUrl).filter(Boolean).map(url=>[evidenceKey(url),url]));
+  return [...urls.entries()].slice(0,20).map(([key,url])=>({ title:titles.get(key)||new URL(url).hostname,url }));
 }
 export function normalize(kind, result, evidence = []) {
   check(result && typeof result === 'object', 'Hiányos modellválasz.');
@@ -44,10 +54,7 @@ export function normalize(kind, result, evidence = []) {
     });
     return { overview: string(result.overview, 3000), items };
   }
-  const citations = new Set(evidence.map(safeUrl).filter(Boolean).map(url => new URL(url).pathname.replace(/\/$/,'') + new URL(url).host));
-  const refs = sources(result.sources);
-  check(refs.every(x => citations.has(new URL(x.url).pathname.replace(/\/$/,'') + new URL(x.url).host)),
-    'A forrásoknak tényleges keresési hivatkozásokból kell származniuk.');
+  const refs = sources(result.sources,evidence);
   if (kind === 'ask') return { answer: string(result.answer, 16000), sources: refs };
   check(refs.length > 0, 'A szócikkhez ellenőrizhető kutatási hivatkozás szükséges.');
   check(Array.isArray(result.sections) && result.sections.length >= 1 && result.sections.length <= 18,

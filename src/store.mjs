@@ -207,34 +207,69 @@ export function store(env, owner) {
     remove(wiki) {
       return run("UPDATE wiki SET status='deleted' WHERE id=? AND owner=?",wiki.id,owner);
     },
+    async archiveArticles(wiki,history) {
+      const articles=(await articleRows(wiki.id)).filter(article=>article.head);
+      const revisions=await all(
+        'SELECT r.* FROM revision r JOIN article a ON a.id=r.article WHERE a.wiki=? AND (?=1 OR a.head=r.id) ORDER BY r.created,r.rowid',wiki.id,history?1:0
+      );
+      const grouped=new Map(articles.map(article=>[article.id,[]]));
+      for(const revision of revisions) grouped.get(revision.article)?.push(revision);
+      return articles.map(article=>({article,revisions:grouped.get(article.id)}));
+    },
     async sources(wiki) {
-      const rows = await all('SELECT r.digest FROM article a JOIN revision r ON r.id=a.head WHERE a.wiki=?',wiki.id);
-      const seen = new Map();
-      for (const row of rows) for (const source of (await bodyFor(row.digest)).sources ?? []) seen.set(source.url,source);
+      const rows=await all('SELECT r.digest FROM article a JOIN revision r ON r.id=a.head WHERE a.wiki=?',wiki.id);
+      const seen=new Map();
+      for(let i=0;i<rows.length;i+=12){
+        const bodies=await Promise.all(rows.slice(i,i+12).map(row=>bodyFor(row.digest)));
+        for(const body of bodies) for(const source of body.sources ?? []) seen.set(source.url,source);
+      }
       return [...seen.values()];
     },
-    async importWiki(wiki, entries) {
-      const id = uuid();
-      const byKey = new Map(entries.map(entry => [entry.key,uuid()]));
-      await run("INSERT INTO wiki (id,owner,title,scope,level,locale,status) VALUES (?,?,?,?,?,?,'importing')",
-        id,owner,wiki.title,wiki.scope,wiki.level,wiki.locale);
-      for (const [pos,entry] of entries.entries()) {
-        const articleId = byKey.get(entry.key);
-        const revs = await Promise.all(entry.revisions.map(async rev => ({
-          ...rev,digest:await putBody(rev.content),id:uuid()
-        })));
-        const head = revs.at(-1);
+    imports() {
+      return all("SELECT id,title,plan FROM wiki WHERE owner=? AND status='importing' ORDER BY created DESC",owner)
+        .then(rows=>rows.map(row=>({id:row.id,title:row.title,...JSON.parse(row.plan)})));
+    },
+    async beginImport(wiki,entries) {
+      const id=uuid();
+      const byKey=new Map(entries.map(entry=>[entry.key,uuid()]));
+      const documents=entries.map(entry=>({
+        ...entry,id:byKey.get(entry.key),requires:entry.requires.map(key=>byKey.get(key)).filter(Boolean),
+        revisions:entry.revisions.map(revision=>({...revision,id:uuid()}))
+      }));
+      await BUCKET.put('imports/'+id,JSON.stringify(documents));
+      const state={cursor:0,total:entries.length};
+      await run("INSERT INTO wiki (id,owner,title,scope,level,locale,status,plan) VALUES (?,?,?,?,?,?,'importing',?)",
+        id,owner,wiki.title,wiki.scope,wiki.level,wiki.locale,JSON.stringify(state));
+      return {id,...state,done:false};
+    },
+    async advanceImport(id) {
+      const row=await first('SELECT status,plan FROM wiki WHERE id=? AND owner=?',id,owner);
+      check(row && ['importing','imported'].includes(row.status),'Az import nem található.',404);
+      const state=JSON.parse(row.plan ?? '{}');
+      if(row.status==='imported') return {id,...state,done:true};
+      const object=await BUCKET.get('imports/'+id);
+      check(object,'Az import forrása átmenetileg nem érhető el.',503);
+      const entries=await object.json();
+      const end=Math.min(state.cursor+8,entries.length);
+      for(let pos=state.cursor;pos<end;pos++){
+        const entry=entries[pos];
+        const revs=await Promise.all(entry.revisions.map(async rev=>({...rev,digest:await putBody(rev.content)})));
+        const head=revs.at(-1);
         await batch([
-          stmt('INSERT INTO article (id,wiki,title,pos,requires,head) VALUES (?,?,?,?,?,?)',
-            articleId,id,entry.title,pos,JSON.stringify(entry.requires.map(key=>byKey.get(key)).filter(Boolean)),head.id),
-          ...revs.map(rev => stmt('INSERT INTO revision (id,article,digest,model,method) VALUES (?,?,?,?,?)',
-            rev.id,articleId,rev.digest,rev.model,rev.method)),
-          stmt('INSERT INTO search (id,wiki,title,words) VALUES (?,?,?,?)',articleId,id,entry.title,searchable(head.content)),
-          stmt('INSERT INTO learning (owner,article,mark,done) VALUES (?,?,?,?)',owner,articleId,entry.mark ? 1 : 0,entry.done ? 1 : 0)
+          stmt('INSERT OR IGNORE INTO article (id,wiki,title,pos,requires,head) VALUES (?,?,?,?,?,?)',
+            entry.id,id,entry.title,pos,JSON.stringify(entry.requires),head.id),
+          ...revs.map(rev=>stmt('INSERT OR IGNORE INTO revision (id,article,digest,model,method) VALUES (?,?,?,?,?)',
+            rev.id,entry.id,rev.digest,rev.model,rev.method)),
+          stmt('DELETE FROM search WHERE id=?',entry.id),
+          stmt('INSERT INTO search (id,wiki,title,words) VALUES (?,?,?,?)',entry.id,id,entry.title,searchable(head.content)),
+          stmt('INSERT OR IGNORE INTO learning (owner,article,mark,done) VALUES (?,?,?,?)',owner,entry.id,entry.mark?1:0,entry.done?1:0)
         ]);
       }
-      await run("UPDATE wiki SET status='imported' WHERE id=? AND owner=?",id,owner);
-      return id;
+      const progress={cursor:end,total:entries.length};
+      const done=end===entries.length;
+      await run("UPDATE wiki SET status=?,plan=? WHERE id=? AND owner=? AND status='importing' AND plan=?",
+        done?'imported':'importing',JSON.stringify(progress),id,owner,row.plan);
+      return {id,...progress,done};
     }
   };
 }

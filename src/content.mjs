@@ -36,7 +36,7 @@ export function sanitize(html, link = safeUrl) {
   return parseDocument(html).children.map(render).join('');
 }
 
-export const markdown = (body) => sanitize(marked.parse(body));
+export const markdown = (body,link) => sanitize(marked.parse(body),link);
 export const plainText = (html) => DomUtils.textContent(parseDocument(html).children);
 export const json = (content, status = 200) =>
   Response.json(content, { status, headers: { 'cache-control': 'no-store' } });

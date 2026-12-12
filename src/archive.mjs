@@ -19,30 +19,34 @@ export async function exportWiki(data,wiki,format) {
   const output = {};
   const labels = [];
   const assets = [];
-  for (const article of await data.articleRows(wiki.id)) {
-    if (!article.head) continue;
-    const { content, versions } = await data.article(wiki,article.id);
-    const ext = format === 'markdown' ? '.md' : '.html';
-    const path = 'articles/' + article.id + ext;
-    const body = '<p>' + escape(content.summary) + '</p>' + lines(content);
-    output[path] = strToU8(format === 'markdown' ? '# ' + article.title + '\n\n' + content.summary +
-      '\n\n' + (content.html ? plainText(content.html) :
-        content.sections.map(s=>'## '+s.heading+'\n\n'+s.body).join('\n\n')) :
-      wrap(article.title,body,wiki.locale));
-    labels.push('<li><a href="' + path + '">' + escape(article.title) + '</a></li>');
-    assets.push({ '@id':path,'@type':'File',name:article.title });
-    if (format === 'crate') entries.push({
-      key:article.id,title:article.title,requires:JSON.parse(article.requires),
-      mark:Boolean(article.mark),done:Boolean(article.done),
-      revisions:await Promise.all(versions.reverse().map(async rev => ({
-        ...rev,content:await data.bodyFor(rev.digest)
-      })))
-    });
+  const selected=await data.archiveArticles(wiki,format==='crate');
+  let length=0;
+  for(let i=0;i<selected.length;i+=8){
+    const group=await Promise.all(selected.slice(i,i+8).map(async({article,revisions})=>({article,
+      revisions:await Promise.all(revisions.map(async rev=>({...rev,content:await data.bodyFor(rev.digest)})))
+    })));
+    for(const {article,revisions} of group){
+      const content=revisions.find(rev=>rev.id===article.head)?.content;
+      if(!content)continue;
+      const ext=format==='markdown'?'.md':'.html';
+      const path='articles/'+article.id+ext;
+      const body='<p>'+escape(content.summary)+'</p>'+lines(content);
+      output[path]=strToU8(format==='markdown'?'# '+article.title+'\n\n'+content.summary+
+        '\n\n'+(content.html?plainText(content.html):content.sections.map(s=>'## '+s.heading+'\n\n'+s.body).join('\n\n')):
+        wrap(article.title,body,wiki.locale));
+      length+=output[path].length;
+      check(length<=cap,'A kért export túl nagy.',413);
+      labels.push('<li><a href="'+path+'">'+escape(article.title)+'</a></li>');
+      assets.push({'@id':path,'@type':'File',name:article.title});
+      if(format==='crate')entries.push({key:article.id,title:article.title,requires:JSON.parse(article.requires),
+        mark:Boolean(article.mark),done:Boolean(article.done),revisions});
+    }
   }
   output['index.html'] = strToU8(wrap(wiki.title,'<ul>' + labels.join('') + '</ul>',wiki.locale));
   if (format === 'crate') {
     output['lwiki.json'] = strToU8(JSON.stringify({ format:marker,
       wiki:{ title:wiki.title,scope:wiki.scope,level:wiki.level,locale:wiki.locale },entries }));
+    check(length+output['lwiki.json'].length<=cap,'A kért export túl nagy.',413);
     output['ro-crate-metadata.json'] = strToU8(JSON.stringify({
       '@context':'https://w3id.org/ro/crate/1.1/context','@graph':[
         { '@id':'ro-crate-metadata.json','@type':'CreativeWork',
