@@ -23,12 +23,11 @@
   </header>
   <main id="content" tabindex="-1"><p>Betöltés…</p></main>
   <div id="notifications" class="notifications" role="status" aria-live="polite"></div>
-  <dialog id="connection"><form method="dialog" class="dialog-body">
-    <div class="row"><h2>AI-eszköz csatlakoztatása</h2><button value="close" class="quiet" aria-label="Bezárás">✕</button></div>
-    <p>Indítsd el az LWiki AI-eszközt a gépeden. Írd be az eszköz által kiírt párosítási kódot.</p>
-    <label>Párosítási kód<input name="code" autocomplete="off" spellcheck="false" required></label>
+  <dialog id="connection"><div class="dialog-body">
+    <div class="row"><h2>AI-eszköz csatlakoztatása</h2><form method="dialog"><button class="quiet" aria-label="Bezárás">✕</button></form></div>
     <p class="muted" id="connect-status"></p>
-    <button value="connect" class="primary">Csatlakoztatás</button>
-  </form></dialog>
+    <div class="actions"><a class="button primary" href="http://127.0.0.1:5533/connect" data-device-setup>AI-eszköz megnyitása</a>
+      <button type="button" class="quiet" data-action="device-check">Kapcsolat ellenőrzése</button></div>
+  </div></dialog>
 </body>
 </html>

@@ -10,18 +10,13 @@ A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A priv
 
 1. Telepítsd a Node.js 22.12 vagy újabb verzióját és a Git klienst. Klónozd a repót, és válts a `develop` ágra.
 2. Az első indítás előtt futtasd a `node device/bootstrap.mjs` parancsot. Ez az OpenAI hozzárögzített SIWC DevKitjét készíti elő.
-3. Futtasd a `node device/start.mjs https://lwiki.cosmicgiant128.chatgpt.site` parancsot. Nyisd meg az adapter által jelzett helyi bejelentkezési lapot, majd lépj be a ChatGPT-fiókoddal.
-4. Az LWiki felületén válaszd a **Beállítások → Csatlakoztatás** műveletet, és add meg az adapter párosítási kódját. Ha a böngésző engedélyt kér a helyi eszközkapcsolathoz, engedélyezd az LWiki oldalának.
+3. Indítsd el az eszközt a privát Site szolgáltatáskapcsolatával. Nyisd meg az eszköz által megadott helyi beállító oldalt, majd jelentkezz be a saját ChatGPT-fiókoddal.
+4. Ugyanott válaszd a **Megnyitás az LWiki-ben** gombot. Az LWiki ehhez a böngészőhöz kapcsolja az eszközt.
 5. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást. A kész szócikkek azonnal olvashatók.
 
-Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha a böngészőlap még nincs
-csatlakoztatva, az LWiki elmenti az üzenetet, és a jobb oldali panelről elérhető párosítás után automatikusan folytatja. A várakozó vagy sikertelen
-üzenetnél az állapot és az indítás vagy újrapróbálás is látszik.
+Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha a böngésző még nincs csatlakoztatva, az LWiki elmenti az üzenetet. Az **AI-eszköz csatlakoztatása** az eszköz helyi beállító oldalára visz, majd a csatlakoztatás után visszahoz az eredeti nézethez. Az aktív böngésző 30 napig megjegyzi a kapcsolatot; az eszköz újraindítása után ugyanazt a helyi telepítést éri el. Az AI-eszköz leállása esetén a meglévő kérés megmarad.
 
-A Sites háttérkapcsolatot a privát Site üzemeltetője indításkor állítja be a LWIKI_SITES_ACCESS
-környezeti változóval vagy a --sites-stdin kapcsolóval. A szolgáltatás-hozzáférést csak a megfelelő
-privát Sites-cím kapja meg. A böngésző kizárólag az eszköz párosítási kódját használja. Az adapter
-ChatGPT-jogosultsága helyben marad, és az AI-kérést mindig a csatlakoztatott eszköz végzi.
+A Sites háttérkapcsolatot a privát Site üzemeltetője indításkor állítja be a LWIKI_SITES_ACCESS környezeti változóval vagy a --sites-stdin kapcsolóval. A szolgáltatás-hozzáférést kizárólag a megfelelő privát Sites-cím kapja meg. Az adapter ChatGPT-jogosultsága helyben marad, és az AI-kérést mindig a csatlakoztatott eszköz végzi.
 
 A helyi adapter a ChatGPT-hozzáférést az éppen futó folyamat memóriájában tartja. Az adapter bezárásakor a megújító hozzáférést visszavonja. Az LWiki a várakozó feladatokat a Sites-on tárolja. Az adapter leállása vagy az ablak bezárása után az időkorlátot elért feladat újra foglalható. Az olvasás, a keresés, a könyvjelző és az import adapter nélkül is elérhető.
 

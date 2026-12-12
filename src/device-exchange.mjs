@@ -2,6 +2,17 @@ import { check, hash, json } from './content.mjs';
 
 const activeSeconds=12;
 const maxJobSeconds=185;
+const activateSeconds=180;
+const browserSeconds=2592000;
+const cookieName='__Host-lwiki-ai';
+const makeSecret=()=>crypto.randomUUID()+crypto.randomUUID();
+const cookieValue=request=>request.headers.get('cookie')?.split(';').map(part=>part.trim())
+  .find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+const withCookie=(body,code,maxAge)=>{
+  const response=json(body);
+  response.headers.append('Set-Cookie',cookieName+'='+code+'; Path=/; Max-Age='+maxAge+'; Secure; HttpOnly; SameSite=Lax');
+  return response;
+};
 const keyPattern=/^[A-Za-z0-9_-]{24,96}$/;
 const now=()=>Math.floor(Date.now()/1000);
 const requiredKey=value=>{
@@ -23,11 +34,20 @@ export async function exchange(request, url, env, owner) {
   let input;
   try {input=JSON.parse(raw);} catch {check(false,'Érvénytelen JSON-kérés.');}
   check(input&&typeof input==='object','Érvénytelen AI-eszköz kérés.');
-  const device=await hash(requiredKey(worker?request.headers.get('x-lwiki-device'):input.code));
+  let device=worker?await hash(requiredKey(request.headers.get('x-lwiki-device'))):null;
   const db=env.DB;
   const stmt=(sql,...args)=>db.prepare(sql).bind(...args);
   const t=now();
 
+  if (worker&&input.action==='offer') {
+    const ticket=makeSecret();
+    await db.batch([
+      stmt('INSERT INTO ai_device (id,seen) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen',device,t),
+      stmt('DELETE FROM ai_activation WHERE expires<?',t),
+      stmt('INSERT INTO ai_activation (id,device,expires) VALUES (?,?,?)',await hash(ticket),device,t+activateSeconds)
+    ]);
+    return json({ticket});
+  }
   if (worker&&input.action==='claim') {
     await db.batch([
       stmt('INSERT INTO ai_device (id,seen) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen',device,t),
@@ -49,16 +69,36 @@ export async function exchange(request, url, env, owner) {
     return json({ok:true});
   }
   check(!worker,'Ismeretlen AI-eszköz művelet.',404);
-  if (input.action==='health') {
-    const row=await stmt('UPDATE ai_device SET owner=? WHERE id=? AND seen>=? AND (owner IS NULL OR owner=?) RETURNING seen',
-      owner,device,t-activeSeconds,owner).first();
-    check(row,'Az AI-eszköz még nem kapcsolódott a Sites-hoz.',409);
-    return json({model:'gpt-6-luna'});
+  if (input.action==='activate') {
+    const ticket=await hash(requiredKey(input.ticket));
+    const code=makeSecret();
+    const browser=await hash(code);
+    const [claimed]=await db.batch([
+      stmt('UPDATE ai_activation SET browser=? WHERE id=? AND browser IS NULL AND expires>=? AND EXISTS '+
+        '(SELECT 1 FROM ai_device WHERE ai_device.id=ai_activation.device AND seen>=? AND (owner IS NULL OR owner=?))',
+        browser,ticket,t,t-activeSeconds,owner),
+      stmt('UPDATE ai_device SET owner=? WHERE id=(SELECT device FROM ai_activation WHERE id=? AND browser=?)',
+        owner,ticket,browser),
+      stmt('INSERT INTO ai_browser (id,owner,device,expires) SELECT ?,?,device,? FROM ai_activation WHERE id=? AND browser=?',
+        browser,owner,t+browserSeconds,ticket,browser)
+    ]);
+    check(claimed.meta.changes,'A csatlakozási link lejárt, vagy másik fiókhoz tartozik. Nyisd meg újra az AI-eszközből.',409);
+    return withCookie({connected:true,online:true},code,browserSeconds);
   }
-  const link=await stmt('SELECT seen FROM ai_device WHERE id=? AND owner=?',device,owner).first();
-  check(link,'Az AI-eszköz nincs csatlakoztatva ehhez a fiókhoz.',403);
+  const cookie=cookieValue(request);
+  const browser=keyPattern.test(cookie??'')?await hash(cookie):null;
+  const link=browser?await stmt(
+    'SELECT d.id,d.seen FROM ai_browser b JOIN ai_device d ON d.id=b.device AND d.owner=b.owner WHERE b.id=? AND b.owner=? AND b.expires>=?',
+    browser,owner,t).first():null;
+  if (input.action==='status') return json({connected:Boolean(link),online:Boolean(link&&link.seen>=t-activeSeconds)});
+  if (input.action==='disconnect') {
+    if (browser) await stmt('DELETE FROM ai_browser WHERE id=? AND owner=?',browser,owner).run();
+    return withCookie({connected:false,online:false},'',0);
+  }
+  check(link,'Az AI-eszköz nincs csatlakoztatva ehhez a böngészőhöz.',403);
+  device=link.id;
   if (input.action==='send') {
-    check(link.seen>=t-activeSeconds,'Az AI-eszköz leállt. Indítsd újra, majd csatlakoztasd a panelen.',409);
+    check(link.seen>=t-activeSeconds,'A már csatlakoztatott AI-eszköz leállt. Indítsd újra.',409);
     const task=input.body;
     check(task&&task.model==='gpt-6-luna'&&['plan','article','ask','edit','assess'].includes(task.kind)&&
       typeof task.input==='string'&&typeof task.instructions==='string'&&task.schema?.type==='object',

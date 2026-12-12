@@ -15,7 +15,7 @@ before(async()=>{
   for (const sql of (await readFile('drizzle/0000_lwiki.sql','utf8')).split('--> statement-breakpoint')) {
     await db.prepare(sql.trim()).run();
   }
-  for (const name of ['0001_study.sql','0002_device.sql']) {
+  for (const name of ['0001_study.sql','0002_device.sql','0003_ai_activation.sql']) {
     for (const sql of (await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint')) {
       await db.prepare(sql.trim()).run();
     }
@@ -181,7 +181,7 @@ test('practice attempts and reading position are separate from reading and confi
   assert.equal(JSON.parse(saved.jobs.find(j=>j.id===open.id).result).correct,false);
 });
 
-test('Sites device exchange pairs only its live device and isolates jobs and results',async()=>{
+test('Sites device activation is one time, cookie-bound and isolated across owners',async()=>{
   const device='test-device-key-00000000001';
   const other='test-device-key-00000000002';
   async function poll(code,body) {
@@ -190,16 +190,33 @@ test('Sites device exchange pairs only its live device and isolates jobs and res
     assert.equal(response.status,200,await response.clone().text());
     return response.json();
   }
+  async function browser(owner,cookie,body,expected=200) {
+    const response=await app.dispatchFetch(base+'/api/device',{method:'POST',
+      headers:{'content-type':'application/json',origin:base,'oai-authenticated-user-id':owner,cookie},
+      body:JSON.stringify(body)});
+    assert.equal(response.status,expected,await response.clone().text());
+    return {body:await response.json(),cookie:response.headers.get('set-cookie')};
+  }
   assert.equal(await poll(device,{action:'claim'}),null);
-  await result('/api/device',{action:'health',code:device},200);
-  await result('/api/device',{action:'health',code:device},409,'bob');
+  const {ticket}=await poll(device,{action:'offer'});
+  const activated=await browser('alice','',{action:'activate',ticket});
+  assert.match(activated.cookie,/^__Host-lwiki-ai=.*Secure; HttpOnly; SameSite=Lax/);
+  const cookie=activated.cookie.split(';')[0];
+  assert.deepEqual((await browser('alice',cookie,{action:'status'})).body,{connected:true,online:true});
+  assert.deepEqual((await browser('alice','',{action:'status'})).body,{connected:false,online:false});
+  assert.deepEqual((await browser('bob',cookie,{action:'status'})).body,{connected:false,online:false});
+  await browser('alice','',{action:'activate',ticket},409);
+  const next=await poll(device,{action:'offer'});
+  await browser('bob','',{action:'activate',ticket:next.ticket},409);
   await result('/api/device-worker',{action:'claim'},403);
   const task={kind:'ask',model:'gpt-6-luna',input:'Cikk kérdés.',instructions:'Válaszolj.',schema:{type:'object'}};
-  const {id}=await result('/api/device',{action:'send',code:device,body:task},201);
+  const {body:{id}}=await browser('alice',cookie,{action:'send',body:task},201);
   assert.equal(await poll(other,{action:'claim'}),null);
   assert.deepEqual(await poll(device,{action:'claim'}),{id,body:task});
   assert.equal(await poll(device,{action:'claim'}),null);
-  await result('/api/device',{action:'result',id,code:device},403,'bob');
+  await browser('bob',cookie,{action:'result',id},403);
   await poll(device,{action:'finish',id,result:{answer:'A válasz.'}});
-  assert.deepEqual(await result('/api/device',{action:'result',id,code:device}),{state:'done',result:{answer:'A válasz.'}});
+  assert.deepEqual((await browser('alice',cookie,{action:'result',id})).body,{state:'done',result:{answer:'A válasz.'}});
+  await browser('alice',cookie,{action:'disconnect'});
+  await browser('alice',cookie,{action:'result',id},403);
 });

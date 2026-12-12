@@ -2,12 +2,13 @@
 const main = document.querySelector('#content');
 const dialog = document.querySelector('#connection');
 const notice = document.querySelector('#notifications');
-const localDevice='http://127.0.0.1:5532';
-let deviceTransport;
+const localSetup='http://127.0.0.1:5533/connect';
 const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
 const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés'};
 let sequence = 0;
-let pairing = sessionStorage.getItem('lwiki.device');
+let pairing=false;
+let deviceConnected=false;
+sessionStorage.removeItem('lwiki.device');
 let work = null;
 let pendingConnection;
 let persistedReading;
@@ -48,56 +49,27 @@ async function api(url,body) {
   if (!response.ok) throw Error(result.error || 'A művelet nem sikerült.');
   return result;
 }
-async function directDevice(path,code,body) {
-  let response;
-  try {
-    response=await fetch(localDevice+path,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
-      targetAddressSpace:'loopback',signal:AbortSignal.timeout(path==='/run'?151000:5000),
-      headers:{'content-type':'application/json','x-lwiki-pair':code},body:JSON.stringify(body)});
-  } catch {
-    throw Error('A helyi AI-eszköz nem érhető el ezen a böngészőlapon.');
-  }
-  const result=await response.json();
-  if (!response.ok) throw Object.assign(Error(result.error||'A helyi AI-eszköz hibát jelzett.'),{deviceStatus:response.status});
-  return result;
-}
-async function sitesDevice(path,code,body) {
-  if (path==='/health') return api('/api/device',{action:'health',code});
-  const {id}=await api('/api/device',{action:'send',code,body});
+async function sitesDevice(body) {
+  const {id}=await api('/api/device',{action:'send',body});
   const deadline=Date.now()+165000;
   while (Date.now()<deadline) {
     await new Promise(resolve=>setTimeout(resolve,1400));
-    const {state,result}=await api('/api/device',{action:'result',id,code});
+    const {state,result}=await api('/api/device',{action:'result',id});
     if (state==='done') return result;
     if (state==='failed') throw Error(result.error||'A Luna-hívás sikertelen.');
   }
   throw Error('A helyi AI-eszköz nem küldött választ időben.');
 }
-async function checkDevice(code) {
-  if (deviceTransport) {
-    try {return await deviceTransport('/health',code,{});}
-    catch {deviceTransport=null;}
-  }
-  let missing;
-  try {
-    const value=await sitesDevice('/health',code,{});
-    deviceTransport=sitesDevice;
-    return value;
-  } catch(error) {missing=error;}
-  try {
-    const value=await directDevice('/health',code,{});
-    deviceTransport=directDevice;
-    return value;
-  } catch(error) {
-    if (error.deviceStatus) throw error;
-    throw missing;
-  }
+async function checkDevice() {
+  const state=await api('/api/device',{action:'status'});
+  deviceConnected=state.connected;
+  pairing=state.online;
 }
-function setPair(code) {
-  pairing=code;
-  if (!code) deviceTransport=null;
-  if (code) sessionStorage.setItem('lwiki.device',code);
-  else sessionStorage.removeItem('lwiki.device');
+function setupHref() {
+  return localSetup+'?'+new URLSearchParams({return:location.hash||'#/'});
+}
+function missDevice() {
+  return deviceConnected?'A csatlakoztatott AI-eszköz most nem fut.':'Ezt a böngészőt még nem csatlakoztattad az AI-eszközhöz.';
 }
 function route() {
   const [path,query] = location.hash.slice(1).split('?');
@@ -276,12 +248,10 @@ function assistantContent(wiki,jobs,articles,article,version) {
 }
 function inlineDevice(wikiId) {
   const waiting=pendingConnection?.id===wikiId;
-  return '<details class="assistant-connect"'+(waiting?' open':'')+'><summary>AI-eszköz csatlakoztatása</summary>'+
-    '<form class="stack" data-form="device-inline"><p class="small muted">'+(waiting?'A kérésed mentve van. Csatlakoztatás után elindul.':
-      'Az AI-feladatokat a gépeden futó LWiki AI-eszköz végzi.')+'</p>'+
-    '<p class="small">Indítsd el az LWiki AI-eszközt, jelentkezz be a ChatGPT-fiókoddal, majd add meg az eszköz által kiírt kódot.</p>'+
-    field('Párosítási kód','code','required type="password" maxlength="96" autocomplete="off" spellcheck="false"')+
-    '<div><button class="primary">Csatlakoztatás</button></div><p data-device-status class="small" role="status"></p></form></details>';
+  return '<section class="assistant-connect stack" aria-label="AI-eszköz állapota">'+
+    '<p class="small">'+esc(waiting?'A kérésed mentve van. '+missDevice():missDevice())+'</p>'+
+    '<div class="actions">'+link(deviceConnected?'AI-eszköz megnyitása':'AI-eszköz csatlakoztatása',setupHref(),'button')+
+    (deviceConnected?button('Kapcsolat ellenőrzése','device-check','quiet'):'')+'</div></section>';
 }
 function assistant(wiki,jobs,articles,article) {
   return heading('Asszisztens','')+'<div class="surface narrow stack">'+
@@ -462,9 +432,10 @@ async function render() {
         '<div><button class="primary">Importálás</button></div></form>'+
         (pending.length?'<section class="surface narrow"><h2>Folyamatban lévő importok</h2>'+rows(pending.map(x=>esc(x.title)+' · '+x.cursor+' / '+x.total+' '+button('Folytatás','import-next:'+x.id)))+'</section>':'');break;}
       case 'settings': view=heading('Beállítások')+'<section class="surface narrow stack"><h2>AI-eszköz</h2><p>'+
-        (pairing?'Az eszköz ehhez a böngészőlaphoz van párosítva.':'Az AI-műveletekhez ezen az eszközön futó adapter csatlakozik.')+
-        '</p><p>Modell · GPT-6 Luna</p><div class="actions">'+button('Csatlakoztatás','pair','primary')+
-        (pairing?button('Leválasztás','unpair'):'')+'</div></section>';break;
+        esc(pairing?'Az AI-eszköz csatlakoztatva van ehhez a böngészőhöz.':missDevice())+
+        '</p><p>Modell · GPT-6 Luna</p><div class="actions">'+
+        (!pairing?link('AI-eszköz megnyitása',setupHref(),'button primary'):'')+
+        (deviceConnected?button('Leválasztás','unpair'):'')+'</div></section>';break;
       default:view=library(await api('/api/wikis'));
     }
   } catch(error) { view=empty('A nézet nem tölthető be',error.message)+button('Újrapróbálás','reload'); }
@@ -476,7 +447,7 @@ async function render() {
   if (navigated && oldWorkspace) saveStudyPoint(oldWorkspace,oldPosition);
   if (navigated) {
     readerReturn=null;
-    if (!readerWide.matches) readerLayouts.compact={index:false,companion:null};
+    if (!readerWide.matches&&displayedHash!==undefined) readerLayouts.compact={index:false,companion:null};
   }
   main.innerHTML=view;
   displayedHash=hash;
@@ -492,12 +463,46 @@ async function render() {
   updateReaderOutline();
 }
 function connect(after) {
-  if (after) pendingConnection=after;
+  if (after) {
+    pendingConnection=after;
+    sessionStorage.setItem('lwiki.ai.pending',JSON.stringify(after));
+  }
   const {parts}=route();
   if (['article','assistant','learning'].includes(parts[2])) return render();
-  dialog.querySelector('form').reset();
-  dialog.querySelector('#connect-status').textContent=after?'A kérésed mentve van. Csatlakoztatás után elindul.':'';
+  dialog.querySelector('#connect-status').textContent=after?'A kérésed mentve van. '+missDevice():missDevice();
+  dialog.querySelector('[data-device-setup]').href=setupHref();
   if (!dialog.open) dialog.showModal();
+}
+async function continuePending() {
+  if (!pairing) return;
+  const job=pendingConnection;
+  pendingConnection=null;
+  sessionStorage.removeItem('lwiki.ai.pending');
+  if (job?.id===route().parts[1]) await run(job.id,job.target);
+}
+async function initializeReader() {
+  try {
+    pendingConnection=JSON.parse(sessionStorage.getItem('lwiki.ai.pending'));
+    const {parts,query}=route();
+    if (parts[0]==='ai-connect') {
+      const ticket=query.get('ticket');
+      const returnTo=query.get('return');
+      const safeReturn=returnTo?.startsWith('#/')&&!returnTo.startsWith('#/ai-connect')?returnTo:'#/';
+      history.replaceState(null,'',safeReturn);
+      if (route().parts[2]==='article'&&pendingConnection) {
+        const layout=readerLayouts[readerWide.matches?'wide':'compact'];
+        layout.companion='assistant';
+      }
+      const state=await api('/api/device',{action:'activate',ticket});
+      deviceConnected=state.connected;
+      pairing=state.online;
+      tell('AI-eszköz csatlakoztatva ehhez a böngészőhöz.');
+    } else await checkDevice();
+  } catch(error) {
+    tell(error.message);
+  }
+  await render();
+  await continuePending().catch(error=>tell(error.message));
 }
 async function run(id,target=null) {
   if (work) {
@@ -505,18 +510,11 @@ async function run(id,target=null) {
     else tell('Már fut feldolgozás ezen a böngészőlapon.');
     return;
   }
+  await checkDevice();
   if (!pairing) return connect({id,target});
-  const code=pairing;
   const state={id,stop:false,executed:0,pending:new Set()};
   work=state;
   try {
-    try { await checkDevice(code); }
-    catch(error) {
-      setPair(null);
-      await connect({id,target});
-      tell(error.message);
-      return;
-    }
     const refresh=()=>route().parts[1]===id&&render();
     async function slot(specific=null) {
       while(!state.stop) {
@@ -524,7 +522,7 @@ async function run(id,target=null) {
         if (!j) return;
         refresh();
         try {
-          const outcome=await deviceTransport('/run',code,j.request);
+          const outcome=await sitesDevice(j.request);
           await api(wikiApi(id,'/jobs/'+j.id+'/complete'),{ lease:j.lease,...outcome });
           state.executed++;
         } catch(error) {
@@ -559,29 +557,6 @@ async function finishImport(progress) {
 document.addEventListener('submit',async event=>{
   const form=event.target;
   const type=form.dataset.form;
-  if (form===dialog.querySelector('form')||type==='device-inline') {
-    const modal=form===dialog.querySelector('form');
-    if (modal&&event.submitter?.value!=='connect') return;
-    event.preventDefault();
-    const code=new FormData(form).get('code').trim();
-    const message=form.querySelector('[data-device-status], #connect-status');
-    event.submitter.disabled=true;message.textContent='Kapcsolódás…';
-    try {
-      await checkDevice(code);
-      setPair(code);
-      const deferred=pendingConnection;
-      pendingConnection=null;
-      if (modal) dialog.close();
-      tell('AI-eszköz csatlakoztatva.');
-      if (deferred) await run(deferred.id,deferred.target);
-      else render();
-    } catch (error) {
-      if (message.isConnected) message.textContent=error.message;
-      else tell(error.message);
-    }
-    finally { event.submitter.disabled=false; }
-    return;
-  }
   if (!type && form.id!=='search') return;
   event.preventDefault();
   const values=Object.fromEntries(new FormData(form));
@@ -646,7 +621,19 @@ document.addEventListener('click',async event=>{
   const {parts}=route();const id=parts[1];
   try {
     if(action==='pair') return connect();
-    if(action==='unpair'){setPair(null);return render();}
+    if(action==='unpair'){
+      await api('/api/device',{action:'disconnect'});
+      await checkDevice();return render();
+    }
+    if(action==='device-check'){
+      await checkDevice();
+      if (pairing) {
+        if(dialog.open) dialog.close();
+        await render();
+        return await continuePending();
+      }
+      return tell(missDevice());
+    }
     if(action==='run') return await run(id);
     if(action==='assistant-run') return await run(id,target);
     if(action==='assistant-retry') {
@@ -717,7 +704,6 @@ document.addEventListener('selectionchange',()=>{
   caption.hidden=!text;
   caption.textContent=text?'Kijelölve: '+text:'';
 });
-dialog.addEventListener('close',()=>{ if (pendingConnection && !pairing) pendingConnection=null; });
 addEventListener('scroll',()=>{
   const workspace=main.querySelector('[data-reader-wiki]');
   if (workspace && !readerReturn) {
@@ -736,4 +722,4 @@ addEventListener('pagehide',()=>{
 });
 addEventListener('hashchange',()=>render());
 document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();main.focus();});
-render();
+initializeReader();

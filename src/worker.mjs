@@ -8,7 +8,7 @@ import page from './index.html';
 import css from './style.css';
 import client from './app.client';
 
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:5532; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 function asset(body,type) {
   return new Response(body,{headers:{ 'content-type':type+'; charset=utf-8','cache-control':'no-store',
     'content-security-policy':policy,'referrer-policy':'no-referrer','x-content-type-options':'nosniff' }});
