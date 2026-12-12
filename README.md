@@ -8,15 +8,12 @@ Az LWiki személyes tudástár és tanulási műhely. A privát Sites kiadásban
 
 A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A privát Site szolgáltatáskapcsolatával indított eszköz a háttérben veszi át a feladatot, a gyakorlás és a beszélgetés a megnyitott lapon marad. A Luna az adott eszközön futó adapteren át, a felhasználó meglévő ChatGPT-előfizetésével hívható. A tisztán hosztolt AI-út az alkalmazáshoz elérhető OpenAI-jogosultságot igényel.
 
-1. Telepítsd a Node.js 22.12 vagy újabb verzióját és a Git klienst. Klónozd a repót, és válts a `develop` ágra.
-2. Az első indítás előtt futtasd a `node device/bootstrap.mjs` parancsot. Ez az OpenAI hozzárögzített SIWC DevKitjét készíti elő.
-3. Indítsd el az eszközt a privát Site szolgáltatáskapcsolatával. Nyisd meg az eszköz által megadott helyi beállító oldalt, majd jelentkezz be a saját ChatGPT-fiókoddal.
-4. Ugyanott válaszd a **Megnyitás az LWiki-ben** gombot. Az LWiki ehhez a böngészőhöz kapcsolja az eszközt.
-5. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást. A kész szócikkek azonnal olvashatók.
+1. Windows alatt indítsd el az **Inditas.cmd** fájlt az üzemeltető által beállított AI-eszköz mappájából. Az első indítás Node.js 22.12 vagy újabb verziót és Git klienst igényel.
+2. Az indító megnyitja a helyi beállító oldalt. Jelentkezz be a saját ChatGPT-fiókoddal, majd válaszd a **Megnyitás az LWiki-ben** gombot.
+3. Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha az eszköz még nem fut, a felület az olvasóban jelzi a teendőt és megőrzi a kérést. Az indítás után a **Kapcsolat ellenőrzése** mutatja a csatlakozás állapotát.
+4. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást.
 
-Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha a böngésző még nincs csatlakoztatva, az LWiki elmenti az üzenetet. Az **AI-eszköz csatlakoztatása** az eszköz helyi beállító oldalára visz, majd a csatlakoztatás után visszahoz az eredeti nézethez. Az aktív böngésző 30 napig megjegyzi a kapcsolatot; az eszköz újraindítása után ugyanazt a helyi telepítést éri el. Az AI-eszköz leállása esetén a meglévő kérés megmarad.
-
-A Sites háttérkapcsolatot a privát Site üzemeltetője indításkor állítja be a LWIKI_SITES_ACCESS környezeti változóval vagy a --sites-stdin kapcsolóval. A szolgáltatás-hozzáférést kizárólag a megfelelő privát Sites-cím kapja meg. Az adapter ChatGPT-jogosultsága helyben marad, és az AI-kérést mindig a csatlakoztatott eszköz végzi.
+A telepített eszköz első beállításakor az üzemeltető a start-ai.ps1 szkript StoreSiteAccess kapcsolójával adhatja meg a Sites hozzáférést. A szkript az adott Windows-felhasználó által védett helyi állományba menti. Kézi indításnál a LWIKI_SITES_ACCESS vagy a --sites-stdin is használható. A ChatGPT-fiók hozzáférése elkülönül a Sites beállításától és futtatás közben az eszköz memóriájában marad. A böngésző 30 napig megjegyzi a csatlakoztatott eszközt.
 
 A helyi adapter a ChatGPT-hozzáférést az éppen futó folyamat memóriájában tartja. Az adapter bezárásakor a megújító hozzáférést visszavonja. Az LWiki a várakozó feladatokat a Sites-on tárolja. Az adapter leállása vagy az ablak bezárása után az időkorlátot elért feladat újra foglalható. Az olvasás, a keresés, a könyvjelző és az import adapter nélkül is elérhető.
 

@@ -39,6 +39,13 @@ export async function exchange(request, url, env, owner) {
   const stmt=(sql,...args)=>db.prepare(sql).bind(...args);
   const t=now();
 
+  if (worker&&input.action==='setup') {
+    await db.batch([
+      stmt('INSERT OR IGNORE INTO ai_device (id,seen) VALUES (?,0)',device),
+      stmt('INSERT INTO ai_setup_state (device,seen) VALUES (?,?) ON CONFLICT(device) DO UPDATE SET seen=excluded.seen',device,t)
+    ]);
+    return json({ok:true});
+  }
   if (worker&&input.action==='offer') {
     const ticket=makeSecret();
     await db.batch([
@@ -83,17 +90,22 @@ export async function exchange(request, url, env, owner) {
         browser,owner,t+browserSeconds,ticket,browser)
     ]);
     check(claimed.meta.changes,'A csatlakozási link lejárt, vagy másik fiókhoz tartozik. Nyisd meg újra az AI-eszközből.',409);
-    return withCookie({connected:true,online:true},code,browserSeconds);
+    return withCookie({connected:true,online:true,setupAvailable:true},code,browserSeconds);
   }
   const cookie=cookieValue(request);
   const browser=keyPattern.test(cookie??'')?await hash(cookie):null;
   const link=browser?await stmt(
     'SELECT d.id,d.seen FROM ai_browser b JOIN ai_device d ON d.id=b.device AND d.owner=b.owner WHERE b.id=? AND b.owner=? AND b.expires>=?',
     browser,owner,t).first():null;
-  if (input.action==='status') return json({connected:Boolean(link),online:Boolean(link&&link.seen>=t-activeSeconds)});
+  if (input.action==='status') {
+    const setup=link?await stmt('SELECT 1 FROM ai_setup_state WHERE device=? AND seen>=?',link.id,t-activeSeconds).first():
+      await stmt('SELECT 1 FROM ai_device d LEFT JOIN ai_setup_state s ON s.device=d.id '+
+        'WHERE (d.owner IS NULL OR d.owner=?) AND (d.seen>=? OR s.seen>=?) LIMIT 1',owner,t-activeSeconds,t-activeSeconds).first();
+    return json({connected:Boolean(link),online:Boolean(link&&link.seen>=t-activeSeconds),setupAvailable:Boolean(setup)});
+  }
   if (input.action==='disconnect') {
     if (browser) await stmt('DELETE FROM ai_browser WHERE id=? AND owner=?',browser,owner).run();
-    return withCookie({connected:false,online:false},'',0);
+    return withCookie({connected:false,online:false,setupAvailable:false},'',0);
   }
   check(link,'Az AI-eszköz nincs csatlakoztatva ehhez a böngészőhöz.',403);
   device=link.id;

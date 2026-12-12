@@ -8,6 +8,7 @@ const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'
 let sequence = 0;
 let pairing=false;
 let deviceConnected=false;
+let setupAvailable=false;
 sessionStorage.removeItem('lwiki.device');
 let work = null;
 let pendingConnection;
@@ -64,12 +65,18 @@ async function checkDevice() {
   const state=await api('/api/device',{action:'status'});
   deviceConnected=state.connected;
   pairing=state.online;
+  setupAvailable=state.setupAvailable;
 }
 function setupHref() {
   return localSetup+'?'+new URLSearchParams({return:location.hash||'#/'});
 }
 function missDevice() {
-  return deviceConnected?'A csatlakoztatott AI-eszköz most nem fut.':'Ezt a böngészőt még nem csatlakoztattad az AI-eszközhöz.';
+  if (!setupAvailable) return 'Az AI-eszköz most nem fut. Indítsd el az LWiki AI-eszköz mappájában az Inditas.cmd fájlt, majd ellenőrizd a kapcsolatot.';
+  return deviceConnected?'Az AI-eszköz elindult. Fejezd be a ChatGPT-bejelentkezést.':'Az AI-eszköz elérhető. Nyisd meg a beállítást a csatlakozáshoz.';
+}
+function setupActions() {
+  return (setupAvailable?link('AI-eszköz megnyitása',setupHref(),'button primary'):'')+
+    button('Kapcsolat ellenőrzése','device-check','quiet');
 }
 function route() {
   const [path,query] = location.hash.slice(1).split('?');
@@ -250,8 +257,7 @@ function inlineDevice(wikiId) {
   const waiting=pendingConnection?.id===wikiId;
   return '<section class="assistant-connect stack" aria-label="AI-eszköz állapota">'+
     '<p class="small">'+esc(waiting?'A kérésed mentve van. '+missDevice():missDevice())+'</p>'+
-    '<div class="actions">'+link(deviceConnected?'AI-eszköz megnyitása':'AI-eszköz csatlakoztatása',setupHref(),'button')+
-    (deviceConnected?button('Kapcsolat ellenőrzése','device-check','quiet'):'')+'</div></section>';
+    '<div class="actions">'+setupActions()+'</div></section>';
 }
 function assistant(wiki,jobs,articles,article) {
   return heading('Asszisztens','')+'<div class="surface narrow stack">'+
@@ -434,7 +440,7 @@ async function render() {
       case 'settings': view=heading('Beállítások')+'<section class="surface narrow stack"><h2>AI-eszköz</h2><p>'+
         esc(pairing?'Az AI-eszköz csatlakoztatva van ehhez a böngészőhöz.':missDevice())+
         '</p><p>Modell · GPT-6 Luna</p><div class="actions">'+
-        (!pairing?link('AI-eszköz megnyitása',setupHref(),'button primary'):'')+
+        (!pairing?setupActions():'')+
         (deviceConnected?button('Leválasztás','unpair'):'')+'</div></section>';break;
       default:view=library(await api('/api/wikis'));
     }
@@ -470,7 +476,7 @@ function connect(after) {
   const {parts}=route();
   if (['article','assistant','learning'].includes(parts[2])) return render();
   dialog.querySelector('#connect-status').textContent=after?'A kérésed mentve van. '+missDevice():missDevice();
-  dialog.querySelector('[data-device-setup]').href=setupHref();
+  dialog.querySelector('[data-device-setup]').innerHTML=setupActions();
   if (!dialog.open) dialog.showModal();
 }
 async function continuePending() {
@@ -496,6 +502,7 @@ async function initializeReader() {
       const state=await api('/api/device',{action:'activate',ticket});
       deviceConnected=state.connected;
       pairing=state.online;
+      setupAvailable=state.setupAvailable;
       tell('AI-eszköz csatlakoztatva ehhez a böngészőhöz.');
     } else await checkDevice();
   } catch(error) {
@@ -632,7 +639,9 @@ document.addEventListener('click',async event=>{
         await render();
         return await continuePending();
       }
-      return tell(missDevice());
+      await render();
+      if (dialog.open) connect();
+      return;
     }
     if(action==='run') return await run(id);
     if(action==='assistant-run') return await run(id,target);

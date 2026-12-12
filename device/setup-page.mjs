@@ -30,7 +30,7 @@ export function setupPage({origin,state,stop}) {
     if(req.method!=='GET') return send(405,'Ismeretlen művelet.');
     if(url.pathname==='/style.css') return send(200,css,'text/css;charset=utf-8');
     if(url.pathname==='/refresh.js') return send(200,refreshScript,'text/javascript;charset=utf-8');
-    if(url.pathname==='/ready') return send(200,JSON.stringify({ready:state().ready}),'application/json');
+    if(url.pathname==='/ready') return send(200,JSON.stringify({app:'lwiki-ai',ready:state().ready}),'application/json');
     if(url.pathname!=='/'&&url.pathname!=='/connect') return send(404,'Ismeretlen oldal.');
     const device=state();
     if (!device.ready) {

@@ -15,7 +15,7 @@ before(async()=>{
   for (const sql of (await readFile('drizzle/0000_lwiki.sql','utf8')).split('--> statement-breakpoint')) {
     await db.prepare(sql.trim()).run();
   }
-  for (const name of ['0001_study.sql','0002_device.sql','0003_ai_activation.sql']) {
+  for (const name of ['0001_study.sql','0002_device.sql','0003_ai_activation.sql','0004_ai_setup.sql']) {
     for (const sql of (await readFile('drizzle/'+name,'utf8')).split('--> statement-breakpoint')) {
       await db.prepare(sql.trim()).run();
     }
@@ -197,14 +197,19 @@ test('Sites device activation is one time, cookie-bound and isolated across owne
     assert.equal(response.status,expected,await response.clone().text());
     return {body:await response.json(),cookie:response.headers.get('set-cookie')};
   }
+  assert.deepEqual((await browser('alice','',{action:'status'})).body,
+    {connected:false,online:false,setupAvailable:false});
+  assert.deepEqual(await poll(device,{action:'setup'}),{ok:true});
+  assert.deepEqual((await browser('alice','',{action:'status'})).body,
+    {connected:false,online:false,setupAvailable:true});
   assert.equal(await poll(device,{action:'claim'}),null);
   const {ticket}=await poll(device,{action:'offer'});
   const activated=await browser('alice','',{action:'activate',ticket});
   assert.match(activated.cookie,/^__Host-lwiki-ai=.*Secure; HttpOnly; SameSite=Lax/);
   const cookie=activated.cookie.split(';')[0];
-  assert.deepEqual((await browser('alice',cookie,{action:'status'})).body,{connected:true,online:true});
-  assert.deepEqual((await browser('alice','',{action:'status'})).body,{connected:false,online:false});
-  assert.deepEqual((await browser('bob',cookie,{action:'status'})).body,{connected:false,online:false});
+  assert.deepEqual((await browser('alice',cookie,{action:'status'})).body,{connected:true,online:true,setupAvailable:true});
+  assert.deepEqual((await browser('alice','',{action:'status'})).body,{connected:false,online:false,setupAvailable:true});
+  assert.deepEqual((await browser('bob',cookie,{action:'status'})).body,{connected:false,online:false,setupAvailable:false});
   await browser('alice','',{action:'activate',ticket},409);
   const next=await poll(device,{action:'offer'});
   await browser('bob','',{action:'activate',ticket:next.ticket},409);

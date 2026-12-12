@@ -40,12 +40,16 @@ catch(error) { if(error.code!=='EEXIST') throw error; }
 const code=(await readFile(keyFile,'utf8')).trim();
 const send=siteRequest({origin:origin.origin,credential:siteCredential,code,signal:background.signal});
 const expire=AbortSignal.timeout(600000);
-let session, refresh, openai, authLink, available=false, running=0, closing;
+let session, refresh, openai, authLink, available=false, running=0, closing, setupTimer;
+function reportSetup() {
+  send({action:'setup'}).catch(error=>{if(!background.signal.aborted) console.warn(error.message);});
+}
 const setup=setupPage({origin:origin.origin,state:()=>({ready:available,login:authLink,offer:()=>send({action:'offer'})}),stop});
 async function stop() {
   if(closing)return closing;
   closing=(async()=>{
     available=false;
+    clearInterval(setupTimer);
     background.abort();
     if(session?.credentials?.refreshToken) {
       await revokeConnection(session);
@@ -68,6 +72,8 @@ const readHost=await readFile(hostFile,'utf8');
 try {
   await new Promise((ok,fail)=>{setup.once('error',fail);setup.listen(5533,'127.0.0.1',ok);});
   console.log('AI-eszköz beállítása: http://127.0.0.1:5533/connect');
+  reportSetup();
+  setupTimer=setInterval(reportSetup,4000);
   session=await authorize({appName:'LWiki',appId:'lwiki',redirectPort:0,sendHostId:true,
     openBrowser:async target=>{authLink=target;}
   },undefined,readHost,expire);
