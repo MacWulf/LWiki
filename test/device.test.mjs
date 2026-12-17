@@ -19,6 +19,37 @@ test('Luna uses verified search tool sources when structured output has no annot
   assert.deepEqual(result.response.sources,[{title:'example.org',url:found}]);
 });
 
+test('Luna repeats research in prose and gives verified evidence to article generation', async () => {
+  const found = 'https://example.org/relu';
+  const signalChecks = [];
+  let step = 0;
+  const client = { responses: { create: async function* (request, options) {
+    signalChecks.push(options.signal);
+    step++;
+    if (step === 1) {
+      yield {type:'response.output_text.delta',delta:'{"sources":[]}'};
+      yield {type:'response.completed',response:{output:[{type:'web_search_call',status:'completed'}]}};
+    } else if (step === 2) {
+      assert.equal(request.text,undefined);
+      assert.equal(request.tools[0].type,'web_search');
+      yield {type:'response.output_text.delta',delta:'ReLU is the maximum of zero and x.'};
+      yield {type:'response.output_text.annotation.added',annotation:{type:'url_citation',url:found}};
+      yield {type:'response.completed',response:{output:[{type:'web_search_call',status:'completed'}]}};
+    } else {
+      assert.equal(request.tools,undefined);
+      assert.deepEqual(JSON.parse(request.input[0].content).research.sources,[found]);
+      yield {type:'response.output_text.delta',delta:JSON.stringify({sources:[{title:'ReLU',url:found}]})};
+      yield {type:'response.completed',response:{model:'gpt-6-luna',output:[]}};
+    }
+  } } };
+  const result = await inferLuna(client,{
+    kind:'article',research:true,input:JSON.stringify({task:{title:'ReLU'}}),schema:{type:'object'},
+  },null,()=>{});
+  assert.equal(step,3);
+  assert.ok(signalChecks.every(signal=>signal===signalChecks[0]));
+  assert.deepEqual(result.response.sources,[{title:'ReLU',url:found}]);
+});
+
 test('device restricts origin, pairing token and model before invoking a job',async t=>{
   const origin='https://lwiki.test.chatgpt.site';
   const code='generated-for-test';

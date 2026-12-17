@@ -10,21 +10,21 @@ A determinisztikus ábrák megőrzik a képletazonosítót, tartományt, pontoka
 
 | Jira | Állapot | Bizonyíték és fennmaradó feltétel |
 |---|---|---|
-| AC1 | PASS | Worker/API regresszióban új és célzottan módosított szócikk automatikus ábrája. Asztali és mobil Chromiumban szakaszonként betöltött képek. A böngészős teszt rögzített AI-válaszokat ad a normál job API-nak. Az élő Luna-próba külön kapu. |
+| AC1 | PASS | Worker/API regresszióban új és célzottan módosított szócikk automatikus ábrája. Élő előfizetéses Luna-generálás, mentés és ReLU-ábra megnyitása desktop és mobil Chromiumban. |
 | AC2 | PASS | Azonos kérés újrafelhasználása hálózati hívás nélkül, determinisztikus specifikációegyezés, tulajdonosonkénti R2-elkülönítés, stabil assetazonosító a RO-Crate körben. |
 | AC3 | BLOCKED | PASS a valós Commons és The Met forráskeresésre és letöltésre, attribúcióra, jogi előszűrésre, eltérő tárgy, tiltott host vagy licenc, sérült fájl és hálózati hiba elutasítására. Általános, független szakmai képértékelés és automatikus egyezésvizsgálat minden típusra nyitott. |
 | AC4 | PASS | ReLU: a renderelt töréspont és minden poliline-pont összevetve a max(0,x) képlettel az SVG-koordinátákból. Hálózat: Bemenet → Rejtett csomópont → Kimenet, közvetlen Bemenet → Kimenet él nélkül. Mértékegységes pontdiagram, forrásjelölés és táblázatos adatok. |
 | AC5 | PASS | A hibrid ábra az utolsó lépcső. A teszt ellenőrzi a sorrendet, a jogtisztán módosítható alapot, a programozott jelöléseket és a hiány jelzését. Az automatikus generatív kép külön számlázása elvetve, a generatív lépcső kívül esik az elfogadási hatókörön. |
 | AC6 | PASS | Helyi Workerd D1/R2, hordozható RO-Crate, azonos assetazonosító és specifikáció. Szócikkmódosítás és revízió-visszaállítás után megmaradó kép. Éles Sites R2 nincs ebben a körben tesztelve. |
-| AC7 | BLOCKED | PASS a desktop 1440 × 960 és mobil 390 × 844 Chromium renderre, a nagyításra, billentyűzetes bezárásra és fókusz-visszaadásra, alt szövegre és aktív SVG elutasítására. A szakmai, nyelvi és vizuális ellenőrzés automatikus, független általánosítása nyitott. |
+| AC7 | BLOCKED | PASS a desktop és mobil Chromium renderre, nagyításra, alt szövegre, aktív SVG elutasítására és a külön élő Luna-képbemenettel értékelt ReLU-ábrára. A minden új ábrára automatikusan alkalmazott szakmai, nyelvi és vizuális ellenőrzés nyitott. |
 | AC8 | PASS | Hiányzó kötelező ábra látható, érvénytelen csomag importja expliciten elutasított, az érintetlen fejezet módosításkor megőrzi az ábráját, az önálló szócikkek továbbra is feldolgozhatók. |
 | AC9 | PASS | Forrás- és generátorhatár a szócikkgeneráláson kívül, renderer a strukturált vizuális rétegben. A helyi böngészős olvasás új szolgáltatás nélkül működik. |
 
 | Kiadási kapu | Állapot | Bizonyíték |
 |---|---|---|
-| Build és regresszió | PASS | Node 24, Miniflare 5, build, 21 sikeres próba élő külső forrásokkal, 0 audit-találat. Chromium desktop és mobil, korábbi D1-adatbázis megnyitása, R2 újranyitás utáni megőrzés. |
+| Build és regresszió | PASS | Node 24, Miniflare 5, build, 23 sikeres próba élő külső forrásokkal, 0 audit-találat. Chromium desktop és mobil, korábbi D1-adatbázis megnyitása, R2 újranyitás utáni megőrzés. |
 | Helyi Workerd és böngésző, élő külső HTTP | PASS | Chromium hat ábrát dekódolt. Commons PNG 400 × 400, The Met JPEG 599 × 477. 390 px-es mobilnézetben a nagyított ábra 720 px széles, vízszintesen görgethető. |
-| Élő Luna, az ellenőrzött ág kódjával | BLOCKED | A helyi próbához nem állt rendelkezésre az ághoz csatlakozott, hitelesített SIWC-eszköz. A privát Sites kiadás másik verzió. |
+| Élő Luna, az ellenőrzött ág kódjával | PASS | Helyi Workerd, SIWC és gpt-6-luna. Az élő válasz 25 ellenőrizhető kutatási URL-t szolgáltatott, a szócikk mentése és a két nézet renderelése sikeres volt. A renderelt ábrát egy külön képbemenetes hívás ellenőrizte. A forrás nélküli válaszhoz hozzáadott külön kutatási út helyi regresszióban PASS, élőben a sikeres futásban nem aktiválódott. |
 | Éles Sites telepítés | NOT RUN | A változás a feature ágon, a merge előtti ellenőrzéshez készült. |
 
 ## Reprodukció
@@ -55,3 +55,5 @@ A böngészős próba képei a helyi .wrangler/visual-evidence mappába kerülne
 - [LWIK-68](https://wolfprojects.atlassian.net/browse/LWIK-68) – szerkesztési, visszaállítási és crate roundtrip regresszió.
 - [LWIK-69](https://wolfprojects.atlassian.net/browse/LWIK-69) – matematikai és gráfassertionök, Chromium nagyítás és fókusz.
 - [LWIK-70](https://wolfprojects.atlassian.net/browse/LWIK-70) – Workerd TypeError az eredeti redirect beállítással. Javítás után valós Commons és The Met képletöltés a Worker normál szócikkfolyamatában.
+
+- [LWIK-72](https://wolfprojects.atlassian.net/browse/LWIK-72) - üres élő kutatási hivatkozások, forrásmetadatok feldolgozása és elkülönített kutatási fallback.
