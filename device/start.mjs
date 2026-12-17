@@ -6,6 +6,7 @@ import { pairing } from './server.mjs';
 import { setupPage } from './setup-page.mjs';
 import { siteDevice,siteRequest } from './sites-client.mjs';
 import { createInterface } from 'node:readline/promises';
+import { inferLuna } from './luna.mjs';
 
 const origin=new URL(process.argv[2] || 'https://lwiki.cosmicgiant128.chatgpt.site');
 if (origin.protocol !== 'https:' || origin.href !== origin.origin+'/' || !origin.hostname.endsWith('.chatgpt.site')) {
@@ -98,38 +99,7 @@ async function infer(job) {
   if (running>=8) throw Object.assign(Error('Túl sok párhuzamos AI-kérés.'),{status:429});
   running++;
   try {
-    const client=await provider();
-    const response=await client.responses.create({ model:'gpt-6-luna',stream:true,store:false,
-      input:[{ role:'user',content:job.input }],instructions:job.instructions,
-      text:{format:{type:'json_schema',name:'lwiki_'+job.kind,strict:true,schema:job.schema}},
-      ...(job.research?{tools:[{type:'web_search'}],tool_choice:{type:'web_search'}}:{}) },
-    {signal:AbortSignal.timeout(145000)});
-    let completed, searched=false, text='';
-    const citations=new Set();
-    for await(const event of response){
-      if(event.type==='response.output_text.delta') text+=event.delta;
-      if(text.length>500000) throw Error('Oversized model response.');
-      if(event.type==='response.web_search_call.completed') searched=true;
-      if(event.type==='response.output_text.annotation.added'&&event.annotation?.type==='url_citation') citations.add(event.annotation.url);
-      if(['error','response.failed','response.incomplete'].includes(event.type)) throw Error('Model stream failed.');
-      if(event.type==='response.completed'){completed=event.response;break;}
-    }
-    if(!completed) throw Error('Missing completion.');
-    for(const item of completed.output??[]){
-      if(item.type==='web_search_call'&&item.status==='completed') searched=true;
-      if(item.type!=='message') continue;
-      for(const part of item.content??[]) for(const annotation of part.annotations??[]) {
-        if(annotation.type==='url_citation')citations.add(annotation.url);
-      }
-    }
-    if(job.research&&!searched) throw Error('Missing web search.');
-    const result=JSON.parse(text);
-    if(job.research && Array.isArray(result.sources)) {
-      if(!result.sources.length) result.sources=[...citations].slice(0,8).map(url=>({title:new URL(url).hostname,url}));
-    }
-    console.log(JSON.stringify({ kind:job.kind,status:'completed',model:completed.model,
-      research:searched, citations:citations.size, usage:completed.usage }));
-    return {model:'gpt-6-luna',response:result,citations:[...citations]};
+    return await inferLuna(await provider(),job);
   } catch(error) {
     if(error.status===429) throw Object.assign(Error('A ChatGPT-keret pillanatnyilag korlátozza a kéréseket.'),{status:429});
     if(error.status===401||error.code==='invalid_grant') {

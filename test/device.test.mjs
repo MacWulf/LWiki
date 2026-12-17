@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceServer } from '../device/server.mjs';
+import { inferLuna } from '../device/luna.mjs';
+
+test('Luna uses verified search tool sources when structured output has no annotations', async () => {
+  const found = 'https://example.org/relu';
+  const invented = 'https://example.org/not-returned';
+  const client = { responses: { create: async function* (request) {
+    assert.deepEqual(request.include, ['web_search_call.action.sources']);
+    yield {type:'response.output_text.delta',delta:JSON.stringify({sources:[{title:'Unverified',url:invented}]})};
+    yield {type:'response.completed',response:{model:'gpt-6-luna',output:[
+      {type:'web_search_call',status:'completed',action:{type:'search',sources:[{type:'url',url:found}]}},
+      {type:'message',content:[{type:'output_text',annotations:[]}]},
+    ]}};
+  } } };
+  const result = await inferLuna(client,{kind:'article',research:true,input:'ReLU'},null,()=>{});
+  assert.deepEqual(result.citations,[found]);
+  assert.deepEqual(result.response.sources,[{title:'example.org',url:found}]);
+});
 
 test('device restricts origin, pairing token and model before invoking a job',async t=>{
   const origin='https://lwiki.test.chatgpt.site';
