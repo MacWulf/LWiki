@@ -2,7 +2,7 @@ import { check, hash, plainText, markdown } from './content.mjs';
 import { method, model, normalize, task } from './provider.mjs';
 import { preserveVisuals, resolveVisuals, restoreVisuals, visualRepository } from './visuals.mjs';
 import { conceptLinks, numericFeedback, storedExercises } from './study.mjs';
-import { normalizeWikiChange } from './wiki-change.mjs';
+import { ensureWikiChangeLinks, normalizeWikiChange } from './wiki-change.mjs';
 const uuid = () => crypto.randomUUID();
 const current = () => Math.floor(Date.now() / 1000);
 
@@ -177,6 +177,9 @@ export function store(env, owner) {
         statements.push(stmt("UPDATE wiki SET plan=? WHERE id=? AND status='draft' AND " + guard,JSON.stringify(content),wiki.id,id,receipt));
       }
       if (job.kind === 'article' || job.kind === 'edit') {
+        if (job.kind==='edit' && input.relatedArticles?.length) {
+          ensureWikiChangeLinks(content.sections,input.relatedArticles,wiki.locale);
+        }
         const {visualRequests,removeVisualIds}=content;
         delete content.visualRequests;
         delete content.removeVisualIds;

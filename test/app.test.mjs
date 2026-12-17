@@ -126,6 +126,8 @@ test('approved wiki changes append dependent articles and edit an existing revis
   const revised=await result(root+'/articles/'+original.id);
   assert.equal(revised.versions.length,2);
   assert.match(revised.content.sections[0].html,new RegExp(articles[1].id));
+  assert.match(revised.content.sections[1].html,new RegExp(articles[2].id));
+  assert.doesNotMatch(revised.content.sections[1].html,new RegExp(articles[1].id));
 });
 test('wiki changes support more than twelve approved operations in dependency order',async()=>{
   const {id}=await result('/api/wikis',{title:'Nagyobb bővítés',scope:'Tartós tudástár',locale:'hu'},201);

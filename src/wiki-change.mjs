@@ -3,6 +3,17 @@ import { check, string } from './content.mjs';
 const key = title => title.trim().toLowerCase().normalize('NFC');
 export const MAX_WIKI_CHANGE_OPERATIONS = 32;
 
+export function ensureWikiChangeLinks(sections, titles, locale) {
+  const search = /\[\[([^\[\]\n]{1,140})\]\]/g;
+  const links = new Set(sections.flatMap(section=>[...section.body.matchAll(search)].map(match=>key(match[1]))));
+  const missing = titles.filter(title=>!links.has(key(title)) && !/[\[\]\n]/.test(title));
+  if (!missing.length) return;
+  const heading = locale==='en'?'Related articles':'Kapcsolódó szócikkek';
+  const body = missing.map(title=>'- [['+title+']]').join('\n');
+  if (sections.length<18) sections.push({heading,body});
+  else sections.at(-1).body+='\n\n### '+heading+'\n\n'+body;
+}
+
 export function normalizeWikiChange(result, catalog) {
   check(Array.isArray(result?.additions) && Array.isArray(result?.edits), 'A változtatási terv műveletei hiányoznak.');
   check(result.additions.length + result.edits.length <= MAX_WIKI_CHANGE_OPERATIONS,
