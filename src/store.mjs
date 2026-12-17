@@ -168,6 +168,17 @@ export function store(env, owner) {
       if (job.kind === 'article' || job.kind === 'edit') {
         const requests=content.visualRequests; delete content.visualRequests;
         Object.assign(content,await resolveVisuals(requests,evidence,BUCKET,owner));
+        if(base){
+          const prior=(await this.article(wiki,job.article,base)).content;
+          const requested=new Set(requests.map(v=>v.section));
+          for(const [section,s] of content.sections.entries()){
+            if(requested.has(section))continue;
+            const previous=(prior.sections??[]).findIndex(p=>p.heading===s.heading&&p.body===s.body);
+            if(previous<0)continue;
+            for(const v of prior.visuals??[])if(v.section===previous&&content.visuals.length<6)content.visuals.push({...v,section});
+            for(const v of prior.visualIssues??[])if(v.section===previous&&content.visualIssues.length<6)content.visualIssues.push({...v,section});
+          }
+        }
         const digest = await putBody(content);
         const article = await wikiArticle(wiki.id,job.article);
         statements.push(

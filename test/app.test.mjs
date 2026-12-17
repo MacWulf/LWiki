@@ -238,3 +238,25 @@ test('Sites device activation is one time, cookie-bound and isolated across owne
   await browser('alice',cookie,{action:'disconnect'});
   await browser('alice',cookie,{action:'result',id},403);
 });
+
+test('visual asset generated automatically, rendered and preserved through crate export/import',async()=>{
+  const {id}=await result('/api/wikis',{title:'Vizuális próba',scope:'ReLU grafikon',locale:'hu'},201);
+  const root='/api/wikis/'+id;
+  await result(root+'/plan',{plan:{overview:'Grafikon.',items:[{title:'ReLU',objective:'Görbe megértése.',prerequisiteIndices:[]}]},approve:true});
+  const j=await result(root+'/jobs/claim',{});
+  assert.ok(j.request.schema.properties.visuals);
+  const visual={section:0,caption:'ReLU grafikon',alt:'Negatív bemenetnél nulla',required:true,commonsTitle:'',kind:'function',fn:'relu',min:-5,max:5,xLabel:'x',yLabel:'ReLU(x)',points:[],nodes:[],edges:[]};
+  await finish(root,j,{...content,visuals:[visual]},[url]);
+  const {articles}=await result(root);
+  const path=root+'/articles/'+articles[0].id;
+  const article=await result(path);
+  assert.match(article.content.sections[0].html,/data:image\/svg\+xml;base64,/);
+  assert.match(article.content.sections[0].html,/data-visual-zoom/);
+  assert.match(article.content.sections[0].html,/ReLU grafikon/);
+  const archive=await request(root+'/export?format=crate');
+  const imported=await result('/api/import?title=visuals',new Uint8Array(await archive.arrayBuffer()),201);
+  await result('/api/import/'+imported.id,{});
+  const copy=await result('/api/wikis/'+imported.id);
+  const copied=await result('/api/wikis/'+imported.id+'/articles/'+copy.articles[0].id);
+  assert.equal(copied.content.sections[0].html,article.content.sections[0].html.replace(/Lwikilink0end/g,'Lwikilink0end'));
+});

@@ -37,8 +37,8 @@ function formatArticle(detail, articles) {
     return html;
   }
   const {content} = detail;
-  return { ...detail, content:{ ...content, html:content.html ? sanitize(content.html) : null,
-    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body)+visualsFor(content,i),anchor:'section-'+(i+1) })),
+  return { ...detail, content:{ ...content, visuals:undefined, html:content.html ? sanitize(content.html) : null,
+    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body)+visualsFor(content,i,true),anchor:'section-'+(i+1) })),
     exercises:storedExercises(content).map(e=>({question:e.question,html:e.html||render(e.answer),hint:e.hint||'',
       numeric:numericFeedback(e.answer,'0')!==null})) } };
 }

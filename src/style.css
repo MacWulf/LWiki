@@ -183,3 +183,5 @@ dialog.graph-expanded{width:100%;height:100%;max-width:none;max-height:none;inse
 }
 
 .lwiki-visual{margin:1.5rem 0;text-align:center}.lwiki-visual img{display:block;max-width:100%;height:auto;margin:auto;border-radius:4px;background:white}.lwiki-visual figcaption{font-size:.875rem;line-height:1.5;margin-top:.5rem;text-align:left}.visual-warning{border-left:3px solid #b36a12;padding:.5rem .75rem}
+
+.lwiki-visual .visual-toggle{border:0;background:transparent;padding:0;max-width:100%;cursor:zoom-in}.lwiki-visual .visual-toggle.visual-expanded{position:fixed;inset:0;z-index:10000;width:100vw;height:100dvh;max-width:none;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.88);cursor:zoom-out;padding:1rem}.lwiki-visual .visual-expanded img{width:min(94vw,1400px);max-height:90dvh;object-fit:contain}

@@ -655,6 +655,8 @@ document.addEventListener('submit',async event=>{
   finally { if(event.submitter) event.submitter.disabled=false; }
 });
 document.addEventListener('click',async event=>{
+  const zoom=event.target.closest('button[data-visual-zoom]');
+  if(zoom){const expanded=zoom.classList.toggle('visual-expanded');zoom.setAttribute('aria-expanded',String(expanded));zoom.setAttribute('aria-label',expanded?'Ábra bezárása / Close illustration':'Ábra nagyítása / Enlarge illustration');return;}
   const button=event.target.closest('button[data-action]');
   if(!button) return;
   const [action,target,version]=button.dataset.action.split(':');
@@ -758,3 +760,9 @@ addEventListener('focus',()=>{
 });
 document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();main.focus();});
 initializeReader();
+
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const zoom=document.querySelector('button.visual-expanded');
+  if(zoom){zoom.classList.remove('visual-expanded');zoom.setAttribute('aria-expanded','false');zoom.setAttribute('aria-label','Ábra nagyítása / Enlarge illustration');zoom.focus();}
+});

@@ -45,3 +45,32 @@ test('Commons license and host allowlist',async()=>{
   assert.equal(await commonsAsset('File:Unknown.png',fetcher),null);
   assert.equal(calls,2);
 });
+
+test('verified Commons thumbnail and source attribution; reused before external search',async()=>{
+  const title='File:Unknown.png',citation='https://commons.wikimedia.org/wiki/File:Unknown.png';
+  const info={query:{pages:[{title,imageinfo:[{thumburl:'https://upload.wikimedia.org/wikipedia/commons/a/a0/x.png',thumbwidth:960,thumbheight:400,extmetadata:{LicenseUrl:{value:'https://creativecommons.org/licenses/by/4.0/'},Artist:{value:'<b>Author</b>'}}}]}]}};
+  const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII='),x=>x.charCodeAt(0));
+  let calls=0;
+  const fetcher=async url=>{calls++;return url.includes('/w/api.php')?new Response(JSON.stringify(info)):new Response(png,{headers:{'content-type':'image/png'}})};
+  const b=store(),r=normalizeVisualRequests([request],1);
+  const external=await resolveVisuals(r,[citation],b,'alice',fetcher);
+  assert.equal(external.visuals[0].asset.origin,'external');
+  assert.match(external.visuals[0].assetId,/^[a-f0-9]{64}$/);
+  assert.match(visualHtml(external.visuals[0]),/Author/);
+  assert.equal(calls,2);
+  assert.deepEqual(await resolveVisuals(r,[citation],b,'alice',fetcher),external);
+  assert.equal(calls,2);
+  await resolveVisuals(r,[],b,'bob',fetcher);
+  const fallback=await resolveVisuals(r,[citation],b,'bob',fetcher);
+  assert.equal(fallback.visuals[0].asset.origin,'deterministic');
+  assert.equal(calls,2);
+});
+test('data plot requires evidence or explicit hypothetical flag',async()=>{
+  const r={...request,commonsTitle:'',kind:'data',points:[{x:0,y:1},{x:1,y:2}],dataSource:'https://example.org/data',dataHypothetical:false};
+  const bad=await resolveVisuals(normalizeVisualRequests([r],1),[],store(),'alice');
+  assert.equal(bad.visualIssues.length,1);
+  const ok=await resolveVisuals(normalizeVisualRequests([r],1),[r.dataSource],store(),'alice');
+  assert.match(visualHtml(ok.visuals[0]),/Data source/);
+  const illustrative=await resolveVisuals(normalizeVisualRequests([{...r,dataHypothetical:true}],1),[],store(),'alice');
+  assert.match(visualHtml(illustrative.visuals[0]),/Hypothetical data/);
+});

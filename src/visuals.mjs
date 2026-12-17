@@ -33,7 +33,9 @@ function spec(raw){
     return {kind:'function',fn:raw.fn,min:raw.min,max:raw.max,xLabel:bounded(raw.xLabel,50)||'x',yLabel:bounded(raw.yLabel,50)||'y'};
   }
   if(raw.kind==='data'&&Array.isArray(raw.points)&&raw.points.length>=2&&raw.points.length<=100&&raw.points.every(p=>finite(p?.x)&&finite(p?.y))&&raw.points.every((p,i)=>!i||p.x>raw.points[i-1].x)){
-    return {kind:'data',points:raw.points.map(p=>({x:p.x,y:p.y})),xLabel:bounded(raw.xLabel,50)||'x',yLabel:bounded(raw.yLabel,50)||'y'};
+    const source=safeUrl(raw.source??raw.dataSource),hypothetical=(raw.hypothetical??raw.dataHypothetical)===true;
+    if(!source&&!hypothetical)return null;
+    return {kind:'data',points:raw.points.map(p=>({x:p.x,y:p.y})),xLabel:bounded(raw.xLabel,50)||'x',yLabel:bounded(raw.yLabel,50)||'y',source:hypothetical?null:source,hypothetical};
   }
   if(raw.kind==='graph'&&Array.isArray(raw.nodes)&&raw.nodes.length>=2&&raw.nodes.length<=8&&raw.nodes.every(n=>typeof n==='string'&&n.trim()&&n.length<=30)&&new Set(raw.nodes).size===raw.nodes.length&&Array.isArray(raw.edges)&&raw.edges.length<=16&&raw.edges.every(e=>Number.isInteger(e?.from)&&Number.isInteger(e?.to)&&e.from>=0&&e.to>=0&&e.from<e.to&&e.to<raw.nodes.length)){
     const edges=raw.edges.map(e=>({from:e.from,to:e.to}));
@@ -65,6 +67,7 @@ export function draw(raw){
     return svgOpen+'<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6 Z" fill="#355c8a"/></marker></defs>'+edges+nodes+'</svg>';
   }
   const points=s.kind==='function'?Array.from({length:201},(_,i)=>{const x=s.min+(s.max-s.min)*i/200;return {x,y:functions[s.fn](x)}}):s.points;
+  if(s.kind==='function'&&s.fn==='relu'&&s.min<0&&s.max>0&&!points.some(p=>p.x===0)){points.push({x:0,y:0});points.sort((a,b)=>a.x-b.x);}
   const xmin=points[0].x,xmax=points.at(-1).x;
   let ymin=Math.min(...points.map(p=>p.y)),ymax=Math.max(...points.map(p=>p.y));
   if(ymin===ymax){ymin-=1;ymax+=1;}
@@ -73,7 +76,7 @@ export function draw(raw){
   let axes='';
   for(let i=0;i<=5;i++){
     const x=xmin+(xmax-xmin)*i/5,y=ymin+(ymax-ymin)*i/5;
-    axes+='<path d="M '+X(x)+' 45 V345 M85 '+Y(y)+' H665" stroke="#d7dee8" fill="none"/>'+txt(X(x),365,Number(x.toPrecision(4)),'text-anchor="middle"')+txt(78,Y(y)+4,Number(y.toPrecision(4)),'text-anchor="end"');
+    axes+='<path d="M '+X(x)+' 45 V345 M85 '+Y(y)+' H665" stroke="#d7dee8" fill="none"/>'+txt(X(x),365,Number(x.toPrecision(7)),'text-anchor="middle"')+txt(78,Y(y)+4,Number(y.toPrecision(7)),'text-anchor="end"');
   }
   const coords=points.map(p=>X(p.x).toFixed(2)+','+Y(p.y).toFixed(2)).join(' ');
   return svgOpen+axes+'<path d="M85 45 V345 H665" fill="none" stroke="#17283c" stroke-width="2"/><polyline points="'+coords+'" fill="none" stroke="#1261a0" stroke-width="3"/>'+txt(375,400,s.xLabel,'text-anchor="middle"')+txt(85,30,s.yLabel)+'</svg>';
@@ -116,13 +119,13 @@ export function restoreVisuals(raw,count){
   if(!Array.isArray(raw))return [];
   return raw.slice(0,6).flatMap(v=>{
     const a=validatedAsset(v?.asset),caption=bounded(v?.caption,400),alt=bounded(v?.alt,400);
-    return a&&caption&&alt&&Number.isInteger(v.section)&&v.section>=0&&v.section<count?[{section:v.section,caption,alt,asset:a}]:[];
+    return a&&caption&&alt&&Number.isInteger(v.section)&&v.section>=0&&v.section<count?[{section:v.section,caption,alt,...(/^[a-f0-9]{64}$/.test(v.assetId??'')?{assetId:v.assetId}:{}),asset:a}]:[];
   });
 }
 export async function resolveVisuals(requests,evidence,bucket,owner,fetcher=fetch){
   const visuals=[],issues=[];
   const names=new Set(evidence.map(commonsName).filter(Boolean));
-  async function cached(key,load){
+  async function lookup(key){
     const index='visual-index/'+owner+'/'+await hash(key);
     const old=await bucket.get(index);
     if(old){
@@ -132,31 +135,44 @@ export async function resolveVisuals(requests,evidence,bucket,owner,fetcher=fetc
         if(object){const asset=validatedAsset(await object.json());if(asset)return asset;}
       }
     }
-    const asset=await load();if(!asset)return null;
+    return null;
+  }
+  async function save(key,asset){
     const id=await hash(JSON.stringify(asset));
-    await bucket.put('visuals/'+owner+'/'+id,JSON.stringify(asset));
+    const index='visual-index/'+owner+'/'+await hash(key);
+    if(!await bucket.get('visuals/'+owner+'/'+id))await bucket.put('visuals/'+owner+'/'+id,JSON.stringify(asset));
     await bucket.put(index,id);return asset;
   }
   for(const v of requests){
     let asset=null;
-    try{
-      const title=v.commonsTitle.replace(/_/g,' ');
-      if(names.has(title))asset=await cached('commons:'+title,()=>commonsAsset(title,fetcher));
-    }catch{ /* fall back on denied, unavailable or invalid downloads */ }
-    if(!asset&&v.spec)asset=await cached('spec:'+JSON.stringify(v.spec),async()=>({origin:'deterministic',spec:v.spec}));
-    if(asset)visuals.push({section:v.section,caption:v.caption,alt:v.alt,asset});
+    const title=v.commonsTitle.replace(/_/g,' ');
+    const externalKey=names.has(title)?'commons:'+title:null;
+    const supported=v.spec&&(v.spec.kind!=='data'||v.spec.hypothetical||evidence.map(safeUrl).includes(v.spec.source));
+    const chartKey=supported?'spec:'+JSON.stringify(v.spec):null;
+    // Reuse an existing appropriate asset before initiating network requests or rendering.
+    if(externalKey)asset=await lookup(externalKey);
+    if(!asset&&chartKey)asset=await lookup(chartKey);
+    if(!asset&&externalKey){
+      try{
+        const candidate=await commonsAsset(title,fetcher);
+        if(candidate)asset=await save(externalKey,candidate);
+      }catch{ /* fall back on denied, unavailable or invalid downloads */ }
+    }
+    if(!asset&&chartKey)asset=await save(chartKey,{origin:'deterministic',spec:v.spec});
+    if(asset)visuals.push({section:v.section,caption:v.caption,alt:v.alt,assetId:await hash(JSON.stringify(asset)),asset});
     else if(v.required)issues.push({section:v.section,caption:v.caption});
   }
   return {visuals,visualIssues:issues};
 }
-export function visualHtml(v){
+export function visualHtml(v,interactive=false){
   const a=validatedAsset(v.asset);if(!a)return '';
   const src=a.origin==='external'?'data:'+a.mime+';base64,'+a.payload:'data:image/svg+xml;base64,'+base64(new TextEncoder().encode(draw(a.spec)));
   const attribution=a.origin==='external'?' · '+escape(a.author)+' · <a href="'+escape(a.source)+'" rel="noopener noreferrer">'+escape(a.title)+'</a> · <a href="'+escape(a.license)+'" rel="noopener noreferrer">Licenc / License</a> · Wikimedia Commons (thumbnail)':
-    ' · LWiki – saját számított / sematikus ábra';
-  return '<figure class="lwiki-visual"><a href="'+src+'" target="_blank" rel="noopener noreferrer"><img loading="lazy" decoding="async" src="'+src+'" alt="'+escape(v.alt)+'"></a><figcaption>'+escape(v.caption)+attribution+'</figcaption></figure>';
+    ' · LWiki – saját számított / sematikus ábra'+(a.spec.kind==='data'?(a.spec.hypothetical?' · Szemléltető, nem mért adatok / Hypothetical data':' · <a href="'+escape(a.spec.source)+'" rel="noopener noreferrer">Adatforrás / Data source</a>'):'');
+  const img='<img loading="lazy" decoding="async" src="'+src+'" alt="'+escape(v.alt)+'">';
+  return '<figure class="lwiki-visual">'+(interactive?'<button type="button" class="visual-toggle" data-visual-zoom aria-expanded="false" aria-label="Ábra nagyítása / Enlarge illustration">'+img+'</button>':img)+'<figcaption>'+escape(v.caption)+attribution+'</figcaption></figure>';
 }
-export function visualsFor(content,i){
-  return restoreVisuals(content.visuals,content.sections?.length||0).filter(v=>v.section===i).map(visualHtml).join('')+
+export function visualsFor(content,i,interactive=false){
+  return restoreVisuals(content.visuals,content.sections?.length||0).filter(v=>v.section===i).map(v=>visualHtml(v,interactive)).join('')+
     (content.visualIssues??[]).filter(v=>v.section===i).map(v=>'<p class="visual-warning">'+escape(v.caption)+' — Hiányzó szükséges ábra / Required illustration unavailable.</p>').join('');
 }
