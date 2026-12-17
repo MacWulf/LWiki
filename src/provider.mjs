@@ -18,6 +18,7 @@ const visual = object({section:number,caption:text,alt:text,required:flag,subjec
 const planItem = object({ title: text, objective: text, prerequisiteTitles: array(text) });
 const schemas = {
   plan: object({ overview: text, items: array(planItem) }),
+  wiki_change: object({summary:text,additions:array(planItem),edits:array(object({title:text,instruction:text,relatedNewTitles:array(text)}))}),
   article: object({ summary: text, sections: array(section), sources: array(ref), exercises: array(exercise), visuals:array(visual), removeVisualIds:array(text) }),
   ask: object({ answer: text, sources: array(ref) }),
   assess: object({ correct: flag, uncertain: flag, feedback: text }),
@@ -109,6 +110,7 @@ export function task(wiki, kind, input) {
     ? ['00','01','02','04','08','09','10','13']
     : ['00','01','02','03','04','05','06','07','08','09','10','11','13'];
   const action = {
+    wiki_change: 'Készíts jóváhagyható változtatási tervet a meglévő tudástárhoz a task.question alapján. Az egyértelmű bővítési kérést fordítsd műveletekre akkor is, ha a kért téma még nem szerepel a katalógusban. A korábbi javaslat és pontosítás a kérés megértését segítő adat. Együtt legfeljebb 12 új szócikket vagy célzott módosítást javasolj. Az additions elemei új, egyedi című szócikkek. A prerequisiteTitles mezőben a meglévő vagy a javasolt szócikkek pontos címeit add meg. Az edits listában elkészült szócikk pontos címe és konkrét szerkesztési utasítás szerepeljen. Az új témákat szükség esetén hivatkoztasd be a releváns meglévő oldalakon. A relatedNewTitles mezőbe azokat a javasolt új szócikkeket írd pontos címmel, amelyek elkészülésétől a módosítás függ, egyébként legyen üres. Törlést és átnevezést ne tervezz. Csak akkor kérdezz pontosítást az üres listák mellett, ha cél vagy érintett téma megadása nélkül érdemi terv nem készíthető.',
     plan: 'Készíts 1–12 szócikkből álló tervet a cél és az előismeret szerint. A prerequisiteTitles mezőbe az adott szócikk közvetlen előfeltételeinek pontos, a tervben szereplő címeit írd. Előfeltétel nélkül adj üres tömböt. Egy szócikk nem lehet önmaga előfeltétele, és a kapcsolatok nem alkothatnak kört. A végén ellenőrizd a címeket és az összes kapcsolatot.',
     article: 'Generálj forrásalapú szócikket az input szerinti témacímhez. Kutass weben, a sources tömbbe csak a tényleges keresési hivatkozások URL-jeit írd. A fejezetek törzse Markdown. A már meglévő szócikkekre a pontos címükkel hivatkozz: [[cím]]. A megoldást röviden vezesd le.',
     ask: 'A beszélgetés nyelvén válaszolj a tudástár és a kijelölt szöveg kontextusában. Ha kétértelmű, hogy magyarázatot vagy módosítást kértek, kérdezz vissza. Válaszod nem módosítja a szócikket; ne állítsd, hogy elvégeztél szerkesztést. Bizonytalan állítást jelölj; a hivatkozáslistába csak a keresés tényleges URL-jeit tedd.',

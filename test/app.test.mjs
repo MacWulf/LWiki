@@ -86,6 +86,71 @@ test('generated plan rejects self references and cycles, then orders a valid ret
   assert.equal(JSON.parse(first.request.input).task.title,names[1]);
   assert.equal(await result(root+'/jobs/claim',{}),null);
 });
+test('approved wiki changes append dependent articles and edit an existing revision once',async()=>{
+  const {id}=await result('/api/wikis',{title:'Bővítés',scope:'Tartós tudástár',locale:'hu'},201);
+  const root='/api/wikis/'+id;
+  const basePlan={overview:'Alap',items:[{title:'Alapok',objective:'Bevezetés',prerequisiteIndices:[]}]};
+  await result(root+'/plan',{plan:basePlan,approve:true});
+  const initial=await result(root+'/jobs/claim',{});
+  await finish(root,initial,content,[url]);
+  const original=(await result(root)).articles[0];
+  const {id:proposal}=await result(root+'/changes',{question:'Adj példákat és utalj vissza rájuk.'},201);
+  const job=await result(root+'/jobs/claim',{id:proposal});
+  assert.equal(job.request.kind,'wiki_change');
+  assert.deepEqual(JSON.parse(job.request.input).task.catalog,[{title:'Alapok',published:true,prerequisites:[]}]);
+  await finish(root,job,{summary:'Bővítési terv',additions:[
+    {title:'Haladó példa',objective:'Gyakorlás',prerequisiteTitles:['Kezdő példa']},
+    {title:'Kezdő példa',objective:'Kipróbálás',prerequisiteTitles:['Alapok']},
+  ],edits:[{title:'Alapok',instruction:'Hivatkozz a kezdő és a haladó példára.',relatedNewTitles:['Kezdő példa','Haladó példa']}]});
+  assert.equal((await result(root)).articles.length,1);
+  await result(root+'/changes/'+proposal+'/approve',{},404,'bob');
+  const approvals=await Promise.all([1,2].map(()=>request(root+'/changes/'+proposal+'/approve',{})));
+  assert.ok(approvals.every(response=>[200,409].includes(response.status)));
+  const approval=await approvals.find(response=>response.ok).json();
+  assert.deepEqual(approval,{added:2,edited:1});
+  assert.deepEqual(await result(root+'/changes/'+proposal+'/approve',{}),approval);
+  const {articles}=await result(root);
+  assert.equal(articles[0].head,original.head);
+  assert.deepEqual(articles.map(a=>a.title),['Alapok','Kezdő példa','Haladó példa']);
+  const first=await result(root+'/jobs/claim',{});
+  assert.equal(JSON.parse(first.request.input).task.title,'Kezdő példa');
+  assert.equal(await result(root+'/jobs/claim',{}),null);
+  await finish(root,first,content,[url]);
+  const second=await result(root+'/jobs/claim',{});
+  assert.equal(JSON.parse(second.request.input).task.title,'Haladó példa');
+  assert.equal(await result(root+'/jobs/claim',{}),null);
+  await finish(root,second,content,[url]);
+  const edit=await result(root+'/jobs/claim',{});
+  assert.equal(edit.request.kind,'edit');
+  await finish(root,edit,{...content,sections:[{heading:'Hivatkozás',body:'Lásd [[Kezdő példa]].'}]},[url]);
+  const revised=await result(root+'/articles/'+original.id);
+  assert.equal(revised.versions.length,2);
+  assert.match(revised.content.sections[0].html,new RegExp(articles[1].id));
+});
+test('wiki changes can use a prior suggestion and reject approval after an article changes',async()=>{
+  const {id}=await result('/api/wikis',{title:'Bővítés',scope:'Tartós tudástár',locale:'hu'},201);
+  const root='/api/wikis/'+id;
+  await result(root+'/plan',{plan:{overview:'Alap',items:[
+    {title:'Alapok',objective:'Bevezetés',prerequisiteIndices:[]},
+  ]},approve:true});
+  const initial=await result(root+'/jobs/claim',{});
+  await finish(root,initial,content,[url]);
+  const article=(await result(root)).articles[0];
+  const {id:ask}=await result(root+'/ask',{question:'Legyen részletesebb.'},201);
+  const suggestion=await result(root+'/jobs/claim',{id:ask});
+  await finish(root,suggestion,{answer:'További magyarázat az Alapok szócikkben.',sources:[]});
+  const {id:proposal}=await result(root+'/changes',{basedOn:ask},201);
+  const job=await result(root+'/jobs/claim',{id:proposal});
+  const input=JSON.parse(job.request.input).task;
+  assert.match(input.earlierSuggestion,/További magyarázat/);
+  await finish(root,job,{summary:'Szerkesztési terv',additions:[],
+    edits:[{title:'Alapok',instruction:'Készíts részletes példát.',relatedNewTitles:[]}]});
+  await result(root+'/articles/'+article.id+'/refresh',{});
+  await finish(root,await result(root+'/jobs/claim',{}),{...content,summary:'Közben készült változat'},[url]);
+  const error=await result(root+'/changes/'+proposal+'/approve',{},409);
+  assert.match(error.error,/Kérj friss változtatási tervet/);
+  assert.equal(await result(root+'/jobs/claim',{}),null);
+});
 test('owner isolation, approved plan, dependent execution, revision and export round trip',async()=>{
   await result('/api/wikis',undefined,401,null);
   assert.match(await (await request('/')).text(), /Személyes tudástár/);

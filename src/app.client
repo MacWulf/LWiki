@@ -3,7 +3,7 @@ const main = document.querySelector('#content');
 const dialog = document.querySelector('#connection');
 const notice = document.querySelector('#notifications');
 const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
-const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés'};
+const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés',wiki_change:'Változtatási terv'};
 let sequence = 0;
 let pairing=false;
 let deviceConnected=false;
@@ -224,8 +224,20 @@ function reader(wiki,articles,detail,jobs) {
         '<p class="muted small">Aktuális szócikk · '+esc(article.title)+'</p>'+assistantContent(wiki,jobs,articles,article,version)+'</aside>'+
       '</div></div></div>';
 }
+function changeProposal(result,id) {
+  const operations=[
+    ...result.additions.map(row=>'<strong>Új szócikk · '+esc(row.title)+'</strong><p>'+esc(row.objective)+'</p>'+
+      (row.prerequisites.length?'<p class="small muted">Előfeltétel · '+esc(row.prerequisites.join(', '))+'</p>':'')),
+    ...result.edits.map(row=>'<strong>Módosítás · '+esc(row.title)+'</strong><p>'+esc(row.instruction)+'</p>'+
+      (row.related.length?'<p class="small muted">Kapcsolódó új szócikk · '+esc(row.related.join(', '))+'</p>':'')),
+  ];
+  return '<p>'+esc(result.summary)+'</p>'+ (operations.length?rows(operations):'')+
+    (result.approved?'<p class="small muted">Jóváhagyva · a feladatokat a Generálás nézetben követheted.</p>':
+      operations.length?'<div>'+button('Jóváhagyás és feldolgozás','approve-change:'+id,'primary')+'</div>':'');
+}
 function assistantContent(wiki,jobs,articles,article,version) {
-  const visible=jobs.filter(j=>['ask','edit'].includes(j.kind));
+  const wikiMode=!article&&['active','imported'].includes(wiki.status);
+  const visible=jobs.filter(j=>['ask','edit'].includes(j.kind)||(wikiMode&&j.kind==='wiki_change'));
   const articleMap=new Map(articles.map(item=>[item.id,item]));
   const selection=assistantSelections.get(article?.id)||'';
   const restoredDraft=assistantDrafts.get(wiki.id)||'';
@@ -234,12 +246,13 @@ function assistantContent(wiki,jobs,articles,article,version) {
       const context=articleMap.get(job.context);
       const result=job.result?JSON.parse(job.result):null;
       const expired=job.status==='running'&&job.expires<Date.now()/1000;
-      const answer=result?(job.kind==='edit'?
+      const answer=result?(job.kind==='wiki_change'?changeProposal(result,job.id):job.kind==='edit'?
         '<strong>Új szócikkverzió mentve</strong><div class="actions">'+
         (context?link('Módosított verzió',articlePath(context)+'?version='+result.version)+
           link('Korábbi verzió',articlePath(context)+'?version='+result.previous):'')+'</div>':
         '<p class="assistant-answer">'+esc(result.answer)+'</p>'+
-        (result.sources.length?rows(result.sources.map(s=>link(s.title,s.url))):'')):'';
+        (result.sources.length?rows(result.sources.map(s=>link(s.title,s.url))):'')+
+        (wikiMode&&!job.context?'<div>'+button('Változtatási terv készítése ebből','plan-change:'+job.id)+'</div>':'')):'';
       const replaced=job.kind==='edit'&&context?.head!==job.revision;
       const action=job.status==='failed'?(replaced&&context?link('Aktuális szócikk megnyitása',articlePath(context)):
         button('Újrapróbálás','assistant-retry:'+job.id)):
@@ -250,13 +263,14 @@ function assistantContent(wiki,jobs,articles,article,version) {
         (context?'<p class="small muted">'+esc(context.title)+'</p>':'')+'</div>'+
         '<div class="assistant-response stack"><p class="small muted">'+esc(state)+'</p>'+answer+
         (job.error?'<p class="error">'+esc(job.error)+'</p>':'')+(action?'<div>'+action+'</div>':'')+'</div>';
-    })):'<p class="muted small">Kérdezz a szócikkről, vagy kérj célzott módosítást.</p>')+
+    })):'<p class="muted small">'+(wikiMode?'Kérdezz a tudástárról, vagy készíts bővítési és módosítási tervet.':'Kérdezz a szócikkről, vagy kérj célzott módosítást.')+'</p>')+
     '</section><form class="stack assistant-compose" data-form="ask"><input type="hidden" name="article" value="'+esc(article?.id)+'">'+
     '<input type="hidden" name="version" value="'+esc(version)+'"><input type="hidden" name="selection" value="'+esc(selection)+'">'+
     '<p class="small muted" data-assist-selection'+(selection?'':' hidden')+'>'+esc(selection?'Kijelölve: '+selection:'')+'</p>'+
     field('Üzenet','question','maxlength="1600" required value="'+esc(restoredDraft)+'" placeholder="Kérdés vagy módosítási kérés"')+
     (article&&article.head===version?'<label class="assistant-edit"><input type="checkbox" name="edit"> Szócikk módosítása</label>':'')+
-    '<div class="actions"><button class="primary">Küldés</button></div></form>'+
+    '<div class="actions"><button class="primary">Küldés</button>'+
+    (wikiMode?'<button name="intent" value="wiki_change">Változtatás megtervezése</button>':'')+'</div></form>'+
     (!pairing?inlineDevice(wiki.id):'');
 }
 function inlineDevice(wikiId) {
@@ -645,7 +659,9 @@ document.addEventListener('submit',async event=>{
     if (type==='ask') {
       const instruction=values.question.trim();
       const explicitEdit=values.article&&/^(?:kérlek[, ]+)?(?:módosítsd|egészítsd ki|javítsd|írd át|bővítsd|frissítsd|edit|revise|update)\s+.{0,80}(?:szócikk|cikk|article)/iu.test(instruction);
-      const saved=await api(wikiApi(id,'/ask'),{...values,question:instruction,edit:values.edit==='on'||Boolean(explicitEdit)});
+      const saved=event.submitter?.value==='wiki_change'?
+        await api(wikiApi(id,'/changes'),{question:instruction}):
+        await api(wikiApi(id,'/ask'),{...values,question:instruction,edit:values.edit==='on'||Boolean(explicitEdit)});
       assistantDrafts.delete(id);
       await render();
       return await run(id,saved.id);
@@ -712,6 +728,22 @@ document.addEventListener('click',async event=>{
     if(action==='device-check') return await refreshDevice({manual:true});
     if(action==='run') return await run(id);
     if(action==='assistant-run') return await run(id,target);
+    if(action==='plan-change') {
+      button.disabled=true;
+      try {
+        const saved=await api(wikiApi(id,'/changes'),{basedOn:target});
+        await render();
+        return await run(id,saved.id);
+      } finally { button.disabled=false; }
+    }
+    if(action==='approve-change') {
+      button.disabled=true;
+      try {
+        await api(wikiApi(id,'/changes/'+target+'/approve'),{});
+        go(wikiPath(id)+'/generation');
+        return await run(id);
+      } finally { button.disabled=false; }
+    }
     if(action==='assistant-retry') {
       await api(wikiApi(id,'/jobs/'+target+'/retry'),{});
       await render();

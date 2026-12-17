@@ -2,6 +2,8 @@
 
 Az LWiki személyes tudástár és tanulási műhely. A privát Sites kiadásban tudástárat hozhatsz létre, jóváhagyhatod a tervét, majd kereshető és verziózott szócikkekben olvashatod az eredményt. Az olvasó a [design handoff](docs/design/LWiki-v1-design-handoff-v1.1.html) alapján készült.
 
+A tudástár **Asszisztens** nézetében a **Változtatás megtervezése** gombbal kérhetsz új szócikkeket és célzott módosításokat. Meglévő válasz alatt a **Változtatási terv készítése ebből** gombbal indulhatsz. A terv megmutatja a változtatásokat, a jóváhagyás után pedig a **Generálás** nézetben követheted őket. A módosított szócikkek korábbi verziói elérhetők maradnak.
+
 [Privát LWiki](https://lwiki.cosmicgiant128.chatgpt.site/)
 
 ## Helyi LWiki Windows alatt

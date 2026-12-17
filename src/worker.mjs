@@ -91,6 +91,9 @@ async function api(request,url,data) {
   else if (sub === 'jobs' && child && action === 'complete') await data.complete(wiki,child,body);
   else if (sub === 'jobs' && child && action === 'fail') await data.fail(wiki,child,string(body.lease,80),string(body.error,1000));
   else if (sub === 'jobs' && child && action === 'retry') await data.retry(wiki,child);
+  else if (sub === 'changes' && child && action === 'approve') return json(await data.approveChange(wiki,child));
+  else if (sub === 'changes' && !child) return json(await data.proposeChange(wiki,string(body.question??'',1600,0),
+    body.basedOn?string(body.basedOn,80):null),201);
   else if (sub === 'ask') return json(await data.ask(wiki,body.article?string(body.article,80):null,
     body.version?string(body.version,80):null,string(body.question,1600),string(body.selection??'',1600,0),body.edit===true),201);
   else if (sub === 'assess') {
