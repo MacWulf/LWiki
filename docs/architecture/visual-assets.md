@@ -1,3 +1,57 @@
-# LWIK-66 visual assets (initial implementation)
+# LWIK-66 vizuális tartalom és elfogadás
 
-Reuse existing marked/htmlparser2, R2 and revision/archive contracts; no new dependencies or paid service. Commons Action API imageinfo/extmetadata: https://www.mediawiki.org/wiki/API:Imageinfo ; metadata limitations: https://commons.wikimedia.org/wiki/Commons:Machine-readable_data. Only exact researched Commons File pages with allowlisted CC BY/BY-SA or CC0 license URLs and author metadata are considered; thumbnails from the fixed upload host, bounded raster payloads, no arbitrary URL fetch. No guarantee that API metadata independently establishes ownership or that a model-selected image is semantically correct. Deterministic fixed formula/data/forward graph SVG is constructed from validated structured data (no raw model SVG/code). Owner-scoped R2 content-addressed asset objects and exact request indexes; revision embeds portable snapshots so existing crate import/export can preserve them. HTML export embeds images. Existing context strips binary payload before model call. No generative or hybrid image capability is proven on the current provider; required unavailable visuals are explicitly marked. Other source adapters, semantic/visual validation, richer renderers, Markdown asset export and live Sites verification remain open. No schema migration.
+Audit 2026-12-17. [Jira](https://wolfprojects.atlassian.net/browse/LWIK-66) · [PR #1](https://github.com/MacWulf/LWiki/pull/1)
+
+A meglévő szócikkgenerálást, D1/R2 réteget, Markdown-szűrőt és RO-Crate dokumentumformátumot használja. Az eredet és a stabil SHA-256 assetazonosító külön tulajdonság a szócikkhez tartozó alt szövegtől, captiontől és fejezetindextől. Az R2-index tulajdonoshoz kötött. A revízió hordozható snapshotja védi a korábbi tartalmat és az export/import folyamatot. A HTML- és Markdown-export hordozható olvasói export. A teljes verziótörténetet és ábrametaadatokat a RO-Crate export őrzi meg.
+
+A forrásbeszerzés adapterei a Wikimedia Commons és a The Met Open Access. Idézett forrásrekord vagy szűk tárgykeresés, rögzített HTTPS végpont, elutasított átirányítás, méret- és időkorlát, szerző, átdolgozást megengedő licenc vagy közkincsjelzés, a fejezet és a forrásmetaadat tárgyegyezése, majd saját tárolás. PNG-nél az alkalmazás ellenőrzi a méreteket, chunkok hosszát és CRC-jét, JPEG-nél a fejléc, a képkocka, a képadat kezdete és a lezárás jelenlétét. A renderelési próba ténylegesen dekódolja a képeket. A tárgyegyezés előszűrés. Egy idézett adathalmaz forrása visszakereshető, a számok és egy külső ábra minden részletének szakmai egyezéséhez külön ellenőrzés szükséges.
+
+A determinisztikus ábrák megőrzik a képletazonosítót, tartományt, pontokat, tengelyfeliratokat, gráféleket és a renderer verzióját. A hibrid ábra jogtisztán módosítható alapképhez programozott, számozott jelölést és szöveges megfeleltetést ad. A generatív adapter illusztratív rasztert és független ellenőrzést követel meg. Az LWiki jelenlegi konfigurációjában nincs bekötve. A ChatGPT Plusban a ChatGPT felületén elérhető képkészítés. A ténylegesen használt helyi Sign in with ChatGPT útvonal dokumentációja tiltja a Responses API képgeneráló eszközét, az általános Image API külön API-számlázás alá esik. Az LWiki hosztolt hozzáférési kérelme továbbra is nyitott. [SIWC technikai korlátok](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [Plus és API-számlázás](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) · [LWIK-16](https://wolfprojects.atlassian.net/browse/LWIK-16)
+
+| Jira | Állapot | Bizonyíték és fennmaradó feltétel |
+|---|---|---|
+| AC1 | PASS | Worker/API regresszióban új és célzottan módosított szócikk automatikus ábrája. Asztali és mobil Chromiumban szakaszonként betöltött képek. A böngészős teszt rögzített AI-válaszokat ad a normál job API-nak. Az élő Luna-próba külön kapu. |
+| AC2 | PASS | Azonos kérés újrafelhasználása hálózati hívás nélkül, determinisztikus specifikációegyezés, tulajdonosonkénti R2-elkülönítés, stabil assetazonosító a RO-Crate körben. |
+| AC3 | BLOCKED | PASS a valós Commons és The Met forráskeresésre és letöltésre, attribúcióra, jogi előszűrésre, eltérő tárgy, tiltott host vagy licenc, sérült fájl és hálózati hiba elutasítására. Általános, független szakmai képértékelés és automatikus egyezésvizsgálat minden típusra nyitott. |
+| AC4 | PASS | ReLU: a renderelt töréspont és minden poliline-pont összevetve a max(0,x) képlettel az SVG-koordinátákból. Hálózat: Bemenet → Rejtett csomópont → Kimenet, közvetlen Bemenet → Kimenet él nélkül. Mértékegységes pontdiagram, forrásjelölés és táblázatos adatok. |
+| AC5 | BLOCKED | PASS a külső alapú hibrid képre, a fallback sorrendre és az elutasított/hiányzó generátor viselkedésére. A jelenlegi SIWC-előfizetéses útvonal nem biztosít képgenerálást. |
+| AC6 | PASS | Helyi Workerd D1/R2, hordozható RO-Crate, azonos assetazonosító és specifikáció. Szócikkmódosítás és revízió-visszaállítás után megmaradó kép. Éles Sites R2 nincs ebben a körben tesztelve. |
+| AC7 | BLOCKED | PASS a desktop 1440 × 960 és mobil 390 × 844 Chromium renderre, a nagyításra, billentyűzetes bezárásra és fókusz-visszaadásra, alt szövegre és aktív SVG elutasítására. A szakmai, nyelvi és vizuális ellenőrzés automatikus, független általánosítása nyitott. |
+| AC8 | PASS | Hiányzó kötelező ábra látható, érvénytelen csomag importja expliciten elutasított, az érintetlen fejezet módosításkor megőrzi az ábráját, az önálló szócikkek továbbra is feldolgozhatók. |
+| AC9 | PASS | Forrás- és generátorhatár a szócikkgeneráláson kívül, renderer a strukturált vizuális rétegben. A helyi böngészős olvasás új szolgáltatás nélkül működik. |
+
+| Kiadási kapu | Állapot | Bizonyíték |
+|---|---|---|
+| Build és regresszió | PASS | Node 24, npm ci, npm run build, LWIKI_LIVE_VISUALS=1 npm test. 21 sikeres próba, 0 hiba. |
+| Helyi Workerd és böngésző, élő külső HTTP | PASS | Chromium hat ábrát dekódolt. Commons PNG 400 × 400, The Met JPEG 599 × 477. 390 px-es mobilnézetben a nagyított ábra 720 px széles, vízszintesen görgethető. |
+| Élő Luna, az ellenőrzött ág kódjával | BLOCKED | A helyi próbához nem állt rendelkezésre az ághoz csatlakozott, hitelesített SIWC-eszköz. A privát Sites kiadás másik verzió. |
+| Éles Sites telepítés | NOT RUN | A változás a feature ágon, a merge előtti ellenőrzéshez készült. |
+
+## Reprodukció
+
+Futtasd a projekt gyökeréből. Az élő próbák a Wikimedia és a The Met nyilvános végpontjait hívják.
+
+~~~
+npm ci
+npm run build
+npm test
+~~~
+
+PowerShellből az élő forrásteszt és az opcionális böngészős próba:
+
+~~~powershell
+$env:LWIKI_LIVE_VISUALS='1'
+npm test
+npm install --no-save --package-lock=false playwright-core
+npx playwright-core install chromium --only-shell
+node test/manual/visual-browser.mjs
+~~~
+
+A böngészős próba képei a helyi .wrangler/visual-evidence mappába kerülnek. A tesztadatok között egy számított függvénygrafikon, egy hálózati ábra, egy pontdiagram, két élő külső kép és egy számozott hibrid kép szerepel.
+
+## Hibajegyek
+
+- [LWIK-67](https://wolfprojects.atlassian.net/browse/LWIK-67) – képméret, PNG-validáció, forrásmetaadat, élő elfogadás és irreleváns kép elutasítása.
+- [LWIK-68](https://wolfprojects.atlassian.net/browse/LWIK-68) – szerkesztési, visszaállítási és crate roundtrip regresszió.
+- [LWIK-69](https://wolfprojects.atlassian.net/browse/LWIK-69) – matematikai és gráfassertionök, Chromium nagyítás és fókusz.
+- [LWIK-70](https://wolfprojects.atlassian.net/browse/LWIK-70) – Workerd TypeError az eredeti redirect beállítással. Javítás után valós Commons és The Met képletöltés a Worker normál szócikkfolyamatában.

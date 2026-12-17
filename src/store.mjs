@@ -1,6 +1,6 @@
 import { check, hash, plainText, markdown } from './content.mjs';
 import { method, model, normalize, task } from './provider.mjs';
-import { resolveVisuals } from './visuals.mjs';
+import { preserveVisuals, resolveVisuals, restoreVisuals, visualRepository } from './visuals.mjs';
 import { conceptLinks, numericFeedback, storedExercises } from './study.mjs';
 const uuid = () => crypto.randomUUID();
 const current = () => Math.floor(Date.now() / 1000);
@@ -136,7 +136,8 @@ export function store(env, owner) {
               const rev = await first('SELECT digest FROM revision WHERE id=? AND article=?',version,context.id);
               if (rev) {
                 input.context = await bodyFor(rev.digest);
-                if(input.context.visuals)input.context.visuals=input.context.visuals.map(v=>({...v,asset:{...v.asset,payload:undefined}}));
+                if(input.context.visuals)input.context.visuals=input.context.visuals.map(({asset,...v})=>
+                  ({...v,asset:{...asset,payload:undefined,base:undefined}}));
               }
             }
           }
@@ -151,34 +152,31 @@ export function store(env, owner) {
       check(result.model === model, 'A válasz nem a kiválasztott modelltől érkezett.');
       const input=JSON.parse(job.input);
       const base=job.kind==='edit'?input.contextVersion:null;
+      const previousVersion=base||(job.kind==='article'&&input.contextArticle?(await wikiArticle(wiki.id,job.article)).head:null);
+      const prior=previousVersion?(await this.article(wiki,job.article,previousVersion)).content:null;
       const evidence=Array.isArray(result.citations)?result.citations.slice(0,100):[];
-      if (input.contextVersion && (base||job.kind==='ask')) {
-        const {content}=await this.article(wiki,input.contextArticle,input.contextVersion);
-        evidence.push(...(content.sources??[]).map(source=>source.url));
-      }
+      const priorEvidence=prior||(job.kind==='ask'&&input.contextVersion?
+        (await this.article(wiki,input.contextArticle,input.contextVersion)).content:null);
+      if(priorEvidence)evidence.push(...(priorEvidence.sources??[]).map(source=>source.url));
       const content = normalize(job.kind==='edit'?'article':job.kind,result.response,evidence);
       const receipt = uuid();
       const guard = "EXISTS (SELECT 1 FROM job WHERE id=? AND status='completed' AND lease=?)";
       const history=job.kind==='edit'?{version:receipt,previous:base}:['ask','assess'].includes(job.kind)?content:null;
-      const statements = [stmt("UPDATE job SET status='completed',lease=?,expires=NULL,result=? WHERE id=? AND status='running' AND lease=? AND expires>=? AND (? IS NULL OR EXISTS (SELECT 1 FROM article WHERE article.id=job.article AND article.head=?))",
-        receipt,history?JSON.stringify(history):null,id,result.lease,current(),base,base)];
+      const finish = () => stmt("UPDATE job SET status='completed',lease=?,expires=NULL,result=? WHERE id=? AND status='running' AND lease=? AND expires>=? AND (? IS NULL OR EXISTS (SELECT 1 FROM article WHERE article.id=job.article AND article.head=?))",
+        receipt,history?JSON.stringify(history):null,id,result.lease,current(),previousVersion,previousVersion);
+      const statements = [];
       if (job.kind === 'plan') {
         statements.push(stmt("UPDATE wiki SET plan=? WHERE id=? AND status='draft' AND " + guard,JSON.stringify(content),wiki.id,id,receipt));
       }
       if (job.kind === 'article' || job.kind === 'edit') {
-        const requests=content.visualRequests; delete content.visualRequests;
-        Object.assign(content,await resolveVisuals(requests,evidence,BUCKET,owner));
-        if(base){
-          const prior=(await this.article(wiki,job.article,base)).content;
-          const requested=new Set(requests.map(v=>v.section));
-          for(const [section,s] of content.sections.entries()){
-            if(requested.has(section))continue;
-            const previous=(prior.sections??[]).findIndex(p=>p.heading===s.heading&&p.body===s.body);
-            if(previous<0)continue;
-            for(const v of prior.visuals??[])if(v.section===previous&&content.visuals.length<6)content.visuals.push({...v,section});
-            for(const v of prior.visualIssues??[])if(v.section===previous&&content.visualIssues.length<6)content.visualIssues.push({...v,section});
-          }
-        }
+        const {visualRequests,removeVisualIds}=content;
+        delete content.visualRequests;
+        delete content.removeVisualIds;
+        const timeout=AbortSignal.timeout(25000);
+        const fetcher=(url,options)=>fetch(url,{...options,signal:AbortSignal.any([timeout,options.signal])});
+        Object.assign(content,await resolveVisuals(visualRequests,evidence,BUCKET,owner,fetcher,
+          {sections:content.sections,prior:prior?.visuals}));
+        if(prior)preserveVisuals(prior,content,new Set(removeVisualIds));
         const digest = await putBody(content);
         const article = await wikiArticle(wiki.id,job.article);
         statements.push(
@@ -188,7 +186,7 @@ export function store(env, owner) {
           stmt('INSERT INTO search (id,wiki,title,words) SELECT ?,?,?,? WHERE '+guard,job.article,wiki.id,article.title,searchable(content),id,receipt)
         );
       }
-      const [updated] = await batch(statements);
+      const [updated] = await batch([finish(),...statements]);
       check(updated.meta.changes, base?'A szócikk időközben változott. Nyisd meg az aktuális verziót, majd küldd el újra a kérést.':'A feladat közben lejárt vagy már lezárult.', 409);
     },
     async fail(wiki,id,lease,error) {
@@ -341,7 +339,16 @@ export function store(env, owner) {
       const end=Math.min(state.cursor+8,entries.length);
       for(let pos=state.cursor;pos<end;pos++){
         const entry=entries[pos];
-        const revs=await Promise.all(entry.revisions.map(async rev=>({...rev,digest:await putBody(rev.content)})));
+        const repository=visualRepository(BUCKET,owner);
+        const revs=await Promise.all(entry.revisions.map(async rev=>{
+          const content=rev.content;
+          if(content.visuals?.length){
+            content.visuals=await Promise.all(restoreVisuals(content.visuals,content.sections.length).map(async v=>
+              ({...v,assetId:await repository.save(v.asset,v.asset.origin==='deterministic'?
+                'spec:'+JSON.stringify(v.asset.spec):undefined)})));
+          }
+          return {...rev,digest:await putBody(content)};
+        }));
         const head=revs.at(-1);
         await batch([
           stmt('INSERT OR IGNORE INTO article (id,wiki,title,pos,requires,head) VALUES (?,?,?,?,?,?)',

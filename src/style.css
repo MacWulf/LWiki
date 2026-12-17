@@ -184,4 +184,14 @@ dialog.graph-expanded{width:100%;height:100%;max-width:none;max-height:none;inse
 
 .lwiki-visual{margin:1.5rem 0;text-align:center}.lwiki-visual img{display:block;max-width:100%;height:auto;margin:auto;border-radius:4px;background:white}.lwiki-visual figcaption{font-size:.875rem;line-height:1.5;margin-top:.5rem;text-align:left}.visual-warning{border-left:3px solid #b36a12;padding:.5rem .75rem}
 
-.lwiki-visual .visual-toggle{border:0;background:transparent;padding:0;max-width:100%;cursor:zoom-in}.lwiki-visual .visual-toggle.visual-expanded{position:fixed;inset:0;z-index:10000;width:100vw;height:100dvh;max-width:none;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.88);cursor:zoom-out;padding:1rem}.lwiki-visual .visual-expanded img{width:min(94vw,1400px);max-height:90dvh;object-fit:contain}
+.lwiki-visual .visual-toggle{border:0;background:transparent;padding:0;max-width:100%;cursor:zoom-in}
+.visual-dialog{width:min(96vw,1500px);max-width:96vw;max-height:94dvh;padding:0}
+.visual-dialog::backdrop{background:#000d}
+.visual-dialog header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1rem}
+.visual-dialog h2{font-size:1rem;margin:0}
+.visual-viewport{max-height:76dvh;overflow:auto;background:white}
+.visual-viewport img{display:block;width:auto;max-width:100%;height:auto;max-height:76dvh;margin:auto}
+@media(max-width:720px){
+  .visual-viewport img{width:720px;max-width:none;max-height:none;margin:0}
+}
+.lwiki-visual details{margin-top:.5rem}

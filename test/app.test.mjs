@@ -4,7 +4,7 @@ import { Miniflare } from 'miniflare';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { safeUrl,sanitize } from '../src/content.mjs';
-import { zipSync, strToU8 } from 'fflate';
+import { unzipSync,zipSync,strFromU8,strToU8 } from 'fflate';
 import { inspectZip } from '../src/archive-zip.mjs';
 
 let app;
@@ -258,5 +258,32 @@ test('visual asset generated automatically, rendered and preserved through crate
   await result('/api/import/'+imported.id,{});
   const copy=await result('/api/wikis/'+imported.id);
   const copied=await result('/api/wikis/'+imported.id+'/articles/'+copy.articles[0].id);
-  assert.equal(copied.content.sections[0].html,article.content.sections[0].html.replace(/Lwikilink0end/g,'Lwikilink0end'));
+  assert.equal(copied.content.sections[0].html,article.content.sections[0].html);
+  const crate=unzipSync(new Uint8Array(await (await request(root+'/export?format=crate')).arrayBuffer()));
+  const exported=JSON.parse(strFromU8(crate['lwiki.json']));
+  const idBefore=exported.entries[0].revisions.at(-1).content.visuals[0].assetId;
+  assert.match(idBefore,/^[a-f0-9]{64}$/);
+  const exportedCopy=unzipSync(new Uint8Array(await (await request('/api/wikis/'+imported.id+'/export?format=crate')).arrayBuffer()));
+  assert.deepEqual(JSON.parse(strFromU8(exportedCopy['lwiki.json'])).entries[0].revisions.at(-1).content.visuals,
+    exported.entries[0].revisions.at(-1).content.visuals);
+  const exportMarkdown=unzipSync(new Uint8Array(await (await request(root+'/export?format=markdown')).arrayBuffer()));
+  assert.match(strFromU8(exportMarkdown['articles/'+articles[0].id+'.md']),/data:image\/svg\+xml/);
+
+  await result(root+'/ask',{article:articles[0].id,version:articles[0].head,question:'Egészítsd ki.',edit:true},201);
+  const edit=await result(root+'/jobs/claim',{});
+  const textChanged={...content,sections:[{...content.sections[0],body:'Bővített magyarázat.'}]};
+  const addition={section:0,caption:'Hálózat',alt:'Két csomópont',kind:'graph',nodes:['A','B'],edges:[{from:0,to:1}]};
+  await finish(root,edit,{...textChanged,visuals:[addition]},[url]);
+  const edited=await result(path);
+  assert.match(edited.content.sections[0].html,/Bővített magyarázat/);
+  assert.match(edited.content.sections[0].html,/Hálózat/);
+  assert.match(edited.content.sections[0].html,/ReLU grafikon/);
+  await result(path+'/restore',{version:articles[0].head});
+  const restored=await result(path);
+  assert.equal(restored.content.sections[0].html,article.content.sections[0].html);
+  await result(path,undefined,404,'bob');
+
+  exported.entries[0].revisions.at(-1).content.visuals[0].asset={origin:'external',mime:'image/svg+xml',payload:'abc'};
+  crate['lwiki.json']=strToU8(JSON.stringify(exported));
+  await result('/api/import?title=corrupt',zipSync(crate),400);
 });
