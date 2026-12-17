@@ -2,7 +2,23 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 const local='http://127.0.0.1:5533';
-const refreshScript="const watch=setInterval(async()=>{try{const r=await fetch('/ready',{cache:'no-store'});if((await r.json()).ready){clearInterval(watch);location.reload();}}catch{}},1600);";
+const refreshScript=`
+const activation=document.querySelector('[data-activate]');
+if (activation) location.replace(activation.href);
+else {
+  const awaitingLogin=Boolean(document.querySelector('[data-login]'));
+  const watch=setInterval(async()=>{
+    try {
+      const response=await fetch('/ready',{cache:'no-store'});
+      const status=await response.json();
+      if (status.ready || (!awaitingLogin && status.signInAvailable)) {
+        clearInterval(watch);
+        location.reload();
+      }
+    } catch {}
+  },1200);
+}
+`;
 const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const shell=(heading,body)=>'<!doctype html><html lang="hu"><meta charset="utf-8">'+
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>LWiki AI-eszköz</title>'+
@@ -30,19 +46,26 @@ export function setupPage({origin,state,stop}) {
     if(req.method!=='GET') return send(405,'Ismeretlen művelet.');
     if(url.pathname==='/style.css') return send(200,css,'text/css;charset=utf-8');
     if(url.pathname==='/refresh.js') return send(200,refreshScript,'text/javascript;charset=utf-8');
-    if(url.pathname==='/ready') return send(200,JSON.stringify({app:'lwiki-ai',ready:state().ready}),'application/json');
+    if(url.pathname==='/ready') {
+      const device=state();
+      return send(200,JSON.stringify({app:'lwiki-ai',ready:device.ready,signInAvailable:Boolean(device.login)}),'application/json');
+    }
     if(url.pathname!=='/'&&url.pathname!=='/connect') return send(404,'Ismeretlen oldal.');
     const device=state();
+    const autoConnect=url.searchParams.get('start')==='1';
     if (!device.ready) {
       return send(200,shell('LWiki AI-eszköz','<p>A csatlakozáshoz jelentkezz be a saját ChatGPT-fiókoddal.</p>'+
-        (device.login?'<a href="'+escape(device.login)+'" target="_blank" rel="noopener noreferrer">Bejelentkezés a ChatGPT-be</a>':'')+
+        (device.login?'<a href="'+escape(device.login)+'" target="_blank" rel="noopener noreferrer" data-login>Bejelentkezés a ChatGPT-be</a>':
+          '<p role="status">A bejelentkezés előkészítése…</p>')+
         '<p>A bejelentkezés után itt jelenik meg a folytatás.</p><script src="/refresh.js" defer></script>'));
     }
     try {
       const offer=await device.offer();
       const returnTo=url.searchParams.get('return');
-      const hash='#/ai-connect?'+new URLSearchParams({ticket:offer.ticket,return:returnTo?.startsWith('#/')?returnTo:'#/'});
+      const hash='#/ai-connect?'+new URLSearchParams({ticket:offer.ticket,return:returnTo?.startsWith('#/')?returnTo:(autoConnect?'#/ai-ready':'#/')});
       const href=new URL(hash,origin).href;
+      if (autoConnect) return send(200,shell('Az AI-eszköz csatlakozik',
+        '<a href="'+escape(href)+'" data-activate>Csatlakozás az LWikihez</a><script src="/refresh.js" defer></script>'));
       return send(200,shell('Az AI-eszköz készen áll','<p>A kapcsolat erre a böngészőre lesz érvényes.</p>'+
         '<a href="'+escape(href)+'">Megnyitás az LWiki-ben</a>'+
         '<form method="post" action="/disconnect?key='+closeKey+'"><button>Kijelentkezés a ChatGPT-ből</button></form>'));

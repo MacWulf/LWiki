@@ -22,3 +22,9 @@ Local Node and Miniflare passed all four suites. They covered owner isolation, p
 ## Remaining acceptance
 
 Direct Sites-side inference still requires a supported LWiki plan-usage grant. The verified release uses the current device adapter for generation. The demonstration refresh run was interrupted before live completion. Full methodology review of all imported pages, integrated rate limits and expiry, long-running background behavior, unsupported devices, full 16-journey acceptance and exact Confluence attachment/macro fidelity remain pending. The imported production source was not modified.
+
+## 2026-12-17 · LWIK-62
+
+The Windows launcher opens the local sign-in flow. The reader no longer uses a Sites heartbeat to infer that its own browser can reach localhost. After that browser profile connects, the original tab resumes the saved request automatically. The local sign-in page also recovers when the OAuth link becomes available after the page loads.
+
+Playwright Chromium passed the cold browser flow against the built Worker and Miniflare D1/R2 with the real local setup HTTP server and a deterministic sign-in and inference fixture. Enter saved the request with the device stopped. Reload retained it, the login link appeared after startup, a second tab activated the device, and a single answer appeared in the original article's right panel. The answer persisted after reload. The fixture used no ChatGPT quota. The separate production Luna test is recorded in [LWIK-62](https://wolfprojects.atlassian.net/browse/LWIK-62).

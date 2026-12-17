@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param([switch]$StoreSiteAccess, [switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
-$startUrl = 'http://127.0.0.1:5533/connect'
+$startUrl = 'http://127.0.0.1:5533/connect?start=1'
+$process = $null
 $siteUrl = 'https://lwiki.cosmicgiant128.chatgpt.site'
 $homePath = Join-Path $PSScriptRoot '.device'
 $secretPath = Join-Path $homePath 'site-access.xml'
@@ -27,7 +28,7 @@ if ($StoreSiteAccess) {
 
 function Test-LWikiDevice {
     try {
-        $reply = Invoke-RestMethod -Uri 'http://127.0.0.1:5533/ready' -TimeoutSec 1
+        $reply = Invoke-RestMethod -Uri 'http://127.0.0.1:5533/ready' -TimeoutSec 1 -UseBasicParsing
         return $reply.app -eq 'lwiki-ai'
     } catch { return $false }
 }
@@ -75,5 +76,11 @@ if (-not (Test-LWikiDevice)) {
     }
 }
 
-Write-Host "Az AI-eszköz elérhető: $startUrl"
+Write-Host 'Az LWiki AI-eszköz fut. Az eszköz leállításához zárd be ezt az ablakot.'
 if (-not $NoBrowser) { Start-Process $startUrl }
+if ($process) {
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) {
+        throw "Az AI-eszköz leállt. A napló: $(Join-Path $homePath 'latest-error.log')"
+    }
+}

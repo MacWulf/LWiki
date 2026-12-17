@@ -2,13 +2,13 @@
 const main = document.querySelector('#content');
 const dialog = document.querySelector('#connection');
 const notice = document.querySelector('#notifications');
-const localSetup='http://127.0.0.1:5533/connect';
 const codes = { draft:'Terv',active:'Aktív',imported:'Importált',queued:'Várakozik',running:'Fut',completed:'Kész',failed:'Hiba',cancelled:'Megszakítva' };
 const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'Szócikkmódosítás',assess:'Gyakorlási ellenőrzés'};
 let sequence = 0;
 let pairing=false;
 let deviceConnected=false;
-let setupAvailable=false;
+let deviceWatch;
+let deviceStatusRequest;
 sessionStorage.removeItem('lwiki.device');
 let work = null;
 let pendingConnection;
@@ -61,22 +61,18 @@ async function sitesDevice(body) {
   }
   throw Error('A helyi AI-eszköz nem küldött választ időben.');
 }
-async function checkDevice() {
-  const state=await api('/api/device',{action:'status'});
-  deviceConnected=state.connected;
-  pairing=state.online;
-  setupAvailable=state.setupAvailable;
-}
-function setupHref() {
-  return localSetup+'?'+new URLSearchParams({return:location.hash||'#/'});
+function checkDevice() {
+  deviceStatusRequest ||= api('/api/device',{action:'status'}).then(state=>{
+    deviceConnected=state.connected;
+    pairing=state.online;
+  }).finally(()=>{deviceStatusRequest=null;});
+  return deviceStatusRequest;
 }
 function missDevice() {
-  if (!setupAvailable) return 'Az AI-eszköz most nem fut. Indítsd el az LWiki AI-eszköz mappájában az Inditas.cmd fájlt, majd ellenőrizd a kapcsolatot.';
-  return deviceConnected?'Az AI-eszköz elindult. Fejezd be a ChatGPT-bejelentkezést.':'Az AI-eszköz elérhető. Nyisd meg a beállítást a csatlakozáshoz.';
+  return (deviceConnected?'Indítsd újra':'Indítsd el')+' az LWiki AI-eszközt az Inditas.cmd fájllal. A bejelentkezést abban a böngészőben fejezd be, ahol az LWiki nyitva van.';
 }
 function setupActions() {
-  return (setupAvailable?link('AI-eszköz megnyitása',setupHref(),'button primary'):'')+
-    button('Kapcsolat ellenőrzése','device-check','quiet');
+  return button('Kapcsolat ellenőrzése','device-check','quiet');
 }
 function route() {
   const [path,query] = location.hash.slice(1).split('?');
@@ -256,7 +252,7 @@ function assistantContent(wiki,jobs,articles,article,version) {
 function inlineDevice(wikiId) {
   const waiting=pendingConnection?.id===wikiId;
   return '<section class="assistant-connect stack" aria-label="AI-eszköz állapota">'+
-    '<p class="small">'+esc(waiting?'A kérésed mentve van. '+missDevice():missDevice())+'</p>'+
+    '<p class="small">'+esc(waiting?'A kérésed mentve van. A csatlakozás után automatikusan folytatódik. '+missDevice():missDevice())+'</p>'+
     '<div class="actions">'+setupActions()+'</div></section>';
 }
 function assistant(wiki,jobs,articles,article) {
@@ -437,6 +433,11 @@ async function render() {
         field('ZIP-csomag','archive','type="file" accept=".zip,application/zip" required')+
         '<div><button class="primary">Importálás</button></div></form>'+
         (pending.length?'<section class="surface narrow"><h2>Folyamatban lévő importok</h2>'+rows(pending.map(x=>esc(x.title)+' · '+x.cursor+' / '+x.total+' '+button('Folytatás','import-next:'+x.id)))+'</section>':'');break;}
+      case 'ai-ready': view=heading('AI-eszköz csatlakoztatva')+
+        '<section class="surface narrow stack"><p>'+esc(pairing?
+          'Térj vissza a megnyitott LWiki-lapra. A mentett kérés automatikusan folytatódik.':
+          'Az AI-eszköz még nem csatlakozik. Indítsd újra az Inditas.cmd fájllal.')+
+        '</p>'+link('Könyvtár','#/','button')+'</section>';break;
       case 'settings': view=heading('Beállítások')+'<section class="surface narrow stack"><h2>AI-eszköz</h2><p>'+
         esc(pairing?'Az AI-eszköz csatlakoztatva van ehhez a böngészőhöz.':missDevice())+
         '</p><p>Modell · GPT-6 Luna</p><div class="actions">'+
@@ -472,6 +473,7 @@ function connect(after) {
   if (after) {
     pendingConnection=after;
     sessionStorage.setItem('lwiki.ai.pending',JSON.stringify(after));
+    watchDevice();
   }
   const {parts}=route();
   if (['article','assistant','learning'].includes(parts[2])) return render();
@@ -480,44 +482,59 @@ function connect(after) {
   if (!dialog.open) dialog.showModal();
 }
 async function continuePending() {
-  if (!pairing) return;
   const job=pendingConnection;
+  if (!pairing || !job || job.id!==route().parts[1]) return;
   pendingConnection=null;
   sessionStorage.removeItem('lwiki.ai.pending');
-  if (job?.id===route().parts[1]) await run(job.id,job.target);
+  await run(job.id,job.target);
+}
+async function refreshDevice({manual=false}={}) {
+  const wasConnected=pairing;
+  await checkDevice();
+  if (pairing && dialog.open) dialog.close();
+  if (manual || wasConnected!==pairing) await render();
+  if (manual && !pairing && dialog.open) connect();
+  await continuePending();
+}
+function watchDevice() {
+  if (deviceWatch || !pendingConnection || pendingConnection.id!==route().parts[1]) return;
+  deviceWatch=setTimeout(async()=>{
+    try { await refreshDevice(); }
+    catch { /* The saved request stays queued while the connection recovers. */ }
+    finally { deviceWatch=null;watchDevice(); }
+  },2500);
 }
 async function initializeReader() {
+  const {parts,query}=route();
   try {
     pendingConnection=JSON.parse(sessionStorage.getItem('lwiki.ai.pending'));
-    const {parts,query}=route();
     if (parts[0]==='ai-connect') {
-      const ticket=query.get('ticket');
       const returnTo=query.get('return');
       const safeReturn=returnTo?.startsWith('#/')&&!returnTo.startsWith('#/ai-connect')?returnTo:'#/';
       history.replaceState(null,'',safeReturn);
-      if (route().parts[2]==='article'&&pendingConnection) {
-        const layout=readerLayouts[readerWide.matches?'wide':'compact'];
-        layout.companion='assistant';
-      }
-      const state=await api('/api/device',{action:'activate',ticket});
+      const state=await api('/api/device',{action:'activate',ticket:query.get('ticket')});
       deviceConnected=state.connected;
       pairing=state.online;
-      setupAvailable=state.setupAvailable;
       tell('AI-eszköz csatlakoztatva ehhez a böngészőhöz.');
     } else await checkDevice();
   } catch(error) {
     tell(error.message);
   }
+  if (route().parts[2]==='article' && pendingConnection?.id===route().parts[1]) {
+    const layout=readerLayouts[readerWide.matches?'wide':'compact'];
+    layout.companion='assistant';
+  }
   await render();
+  watchDevice();
   await continuePending().catch(error=>tell(error.message));
 }
 async function run(id,target=null) {
+  if (!work) await checkDevice();
   if (work) {
     if (target && work.id===id) work.pending.add(target);
     else tell('Már fut feldolgozás ezen a böngészőlapon.');
     return;
   }
-  await checkDevice();
   if (!pairing) return connect({id,target});
   const state={id,stop:false,executed:0,pending:new Set()};
   work=state;
@@ -632,17 +649,7 @@ document.addEventListener('click',async event=>{
       await api('/api/device',{action:'disconnect'});
       await checkDevice();return render();
     }
-    if(action==='device-check'){
-      await checkDevice();
-      if (pairing) {
-        if(dialog.open) dialog.close();
-        await render();
-        return await continuePending();
-      }
-      await render();
-      if (dialog.open) connect();
-      return;
-    }
+    if(action==='device-check') return await refreshDevice({manual:true});
     if(action==='run') return await run(id);
     if(action==='assistant-run') return await run(id,target);
     if(action==='assistant-retry') {
@@ -729,6 +736,9 @@ addEventListener('pagehide',()=>{
   const workspace=main.querySelector('[data-reader-wiki]');
   if (workspace) saveStudyPoint(workspace,readerReturn||readingPosition(workspace));
 });
-addEventListener('hashchange',()=>render());
+addEventListener('hashchange',()=>{render();watchDevice();});
+addEventListener('focus',()=>{
+  if (pendingConnection) refreshDevice().catch(()=>watchDevice());
+});
 document.querySelector('.skip').addEventListener('click',event=>{event.preventDefault();main.focus();});
 initializeReader();
