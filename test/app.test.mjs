@@ -1,6 +1,6 @@
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import { Miniflare } from 'miniflare';
+import { localWorker } from '../scripts/miniflare.mjs';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { safeUrl,sanitize } from '../src/content.mjs';
@@ -11,8 +11,7 @@ let app;
 before(async()=>{
   await mkdir('.wrangler',{recursive:true});
   const dir=await mkdtemp(resolve('.wrangler','test-'));
-  app=new Miniflare({modules:true,scriptPath:'dist/server/index.js',compatibilityDate:'2025-11-25',
-    d1Databases:{DB:'test'},r2Buckets:{BUCKET:'test'},d1Persist:resolve(dir,'d1'),r2Persist:resolve(dir,'r2')});
+  app=await localWorker({storage:dir,resource:'test'});
   const db=await app.getD1Database('DB');
   for (const sql of (await readFile('drizzle/0000_lwiki.sql','utf8')).split('--> statement-breakpoint')) {
     await db.prepare(sql.trim()).run();

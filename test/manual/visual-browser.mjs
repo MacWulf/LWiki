@@ -1,11 +1,10 @@
 import { chromium } from 'playwright-core';
-import { Miniflare } from 'miniflare';
+import { localWorker } from '../../scripts/miniflare.mjs';
 import { readFile,mkdir,mkdtemp } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 await mkdir('.wrangler',{recursive:true});
 const run=await mkdtemp('.wrangler/browser-db-');
-const mf=new Miniflare({modules:true,scriptPath:'dist/server/index.js',compatibilityDate:'2025-11-25',
-  host:'127.0.0.1',port:0,d1Databases:{DB:'visual'},r2Buckets:{BUCKET:'visual'},d1Persist:run+'/d1',r2Persist:run+'/r2',bindings:{LWIKI_DEV_OWNER:'local-browser'}});
+const mf=await localWorker({storage:run,resource:'visual',host:'127.0.0.1',port:0,owner:'local-browser'});
 const dir='.wrangler/visual-evidence';
 await mkdir(dir,{recursive:true});
 let browser;
@@ -83,11 +82,13 @@ try {
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:dir+'/'+name+'-article.png',fullPage:true});
     const zoom=page.locator('[data-visual-zoom]').first();
+    const initialWidth=(await zoom.boundingBox()).width;
     await zoom.focus();
     await page.keyboard.press('Enter');
     const dialog=page.getByRole('dialog',{name:/töréspontot/});
     await dialog.waitFor();
     const viewportInfo=await dialog.locator('.visual-viewport').evaluate(e=>[e.clientWidth,e.scrollWidth]);
+    if(name==='desktop')assert.ok((await dialog.locator('img').boundingBox()).width > initialWidth*1.15);
     if(name==='mobile'){
       assert.ok(viewportInfo[1]>viewportInfo[0]);
       const viewport=dialog.locator('.visual-viewport');

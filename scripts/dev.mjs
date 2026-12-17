@@ -1,11 +1,8 @@
-import { Miniflare } from 'miniflare';
+import { localWorker } from './miniflare.mjs';
 import { readFile } from 'node:fs/promises';
-const mf = new Miniflare({
-  modules: true, scriptPath: 'dist/server/index.js', compatibilityDate: '2025-11-25',
+const mf = await localWorker({
   port: Number(process.env.LWIKI_PORT || 5524), host: '127.0.0.1',
-  d1Databases: { DB: 'lwiki' }, r2Buckets: { BUCKET: 'lwiki' },
-  bindings: { LWIKI_DEV_OWNER: 'local-preview' },
-  d1Persist: '.wrangler/d1', r2Persist: '.wrangler/r2',
+  resource: 'lwiki', owner: 'local-preview', storage: '.wrangler',
 });
 const db = await mf.getD1Database('DB');
 if (!(await db.prepare("SELECT name FROM sqlite_master WHERE name='wiki'").first())) {

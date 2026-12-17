@@ -14,7 +14,7 @@ A determinisztikus ábrák megőrzik a képletazonosítót, tartományt, pontoka
 | AC2 | PASS | Azonos kérés újrafelhasználása hálózati hívás nélkül, determinisztikus specifikációegyezés, tulajdonosonkénti R2-elkülönítés, stabil assetazonosító a RO-Crate körben. |
 | AC3 | BLOCKED | PASS a valós Commons és The Met forráskeresésre és letöltésre, attribúcióra, jogi előszűrésre, eltérő tárgy, tiltott host vagy licenc, sérült fájl és hálózati hiba elutasítására. Általános, független szakmai képértékelés és automatikus egyezésvizsgálat minden típusra nyitott. |
 | AC4 | PASS | ReLU: a renderelt töréspont és minden poliline-pont összevetve a max(0,x) képlettel az SVG-koordinátákból. Hálózat: Bemenet → Rejtett csomópont → Kimenet, közvetlen Bemenet → Kimenet él nélkül. Mértékegységes pontdiagram, forrásjelölés és táblázatos adatok. |
-| AC5 | BLOCKED | PASS a külső alapú hibrid képre, a fallback sorrendre és az elutasított/hiányzó generátor viselkedésére. A jelenlegi SIWC-előfizetéses útvonal nem biztosít képgenerálást. |
+| AC5 | PASS | A hibrid ábra az utolsó lépcső. A teszt ellenőrzi a sorrendet, a jogtisztán módosítható alapot, a programozott jelöléseket és a hiány jelzését. Az automatikus generatív kép külön számlázása elvetve, a generatív lépcső kívül esik az elfogadási hatókörön. |
 | AC6 | PASS | Helyi Workerd D1/R2, hordozható RO-Crate, azonos assetazonosító és specifikáció. Szócikkmódosítás és revízió-visszaállítás után megmaradó kép. Éles Sites R2 nincs ebben a körben tesztelve. |
 | AC7 | BLOCKED | PASS a desktop 1440 × 960 és mobil 390 × 844 Chromium renderre, a nagyításra, billentyűzetes bezárásra és fókusz-visszaadásra, alt szövegre és aktív SVG elutasítására. A szakmai, nyelvi és vizuális ellenőrzés automatikus, független általánosítása nyitott. |
 | AC8 | PASS | Hiányzó kötelező ábra látható, érvénytelen csomag importja expliciten elutasított, az érintetlen fejezet módosításkor megőrzi az ábráját, az önálló szócikkek továbbra is feldolgozhatók. |
@@ -22,7 +22,7 @@ A determinisztikus ábrák megőrzik a képletazonosítót, tartományt, pontoka
 
 | Kiadási kapu | Állapot | Bizonyíték |
 |---|---|---|
-| Build és regresszió | PASS | Node 24, npm ci, npm run build, LWIKI_LIVE_VISUALS=1 npm test. 21 sikeres próba, 0 hiba. |
+| Build és regresszió | PASS | Node 24, Miniflare 5, build, 21 sikeres próba élő külső forrásokkal, 0 audit-találat. Chromium desktop és mobil, korábbi D1-adatbázis megnyitása, R2 újranyitás utáni megőrzés. |
 | Helyi Workerd és böngésző, élő külső HTTP | PASS | Chromium hat ábrát dekódolt. Commons PNG 400 × 400, The Met JPEG 599 × 477. 390 px-es mobilnézetben a nagyított ábra 720 px széles, vízszintesen görgethető. |
 | Élő Luna, az ellenőrzött ág kódjával | BLOCKED | A helyi próbához nem állt rendelkezésre az ághoz csatlakozott, hitelesített SIWC-eszköz. A privát Sites kiadás másik verzió. |
 | Éles Sites telepítés | NOT RUN | A változás a feature ágon, a merge előtti ellenőrzéshez készült. |

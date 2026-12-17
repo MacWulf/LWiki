@@ -190,7 +190,7 @@ dialog.graph-expanded{width:100%;height:100%;max-width:none;max-height:none;inse
 .visual-dialog header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1rem}
 .visual-dialog h2{font-size:1rem;margin:0}
 .visual-viewport{max-height:76dvh;overflow:auto;background:white}
-.visual-viewport img{display:block;width:auto;max-width:100%;height:auto;max-height:76dvh;margin:auto}
+.visual-viewport img{display:block;width:100%;height:auto;max-height:76dvh;object-fit:contain;margin:auto}
 @media(max-width:720px){
   .visual-viewport img{width:720px;max-width:none;max-height:none;margin:0}
 }
