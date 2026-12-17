@@ -11,9 +11,16 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
+const archivePreflight = await build({
+  entryPoints: ['src/archive-preflight.mjs'], bundle: true, write: false,
+  format: 'iife', platform: 'browser', target: 'es2022',
+});
 await build({
   entryPoints: ['src/worker.mjs'], bundle: true, outfile: 'dist/server/index.js',
   format: 'esm', platform: 'browser', target: 'es2022',
   loader: { '.html': 'text', '.css': 'text', '.client': 'text' },
-  define: { __METHODOLOGY__: JSON.stringify(JSON.stringify(methodology)) },
+  define: {
+    __METHODOLOGY__: JSON.stringify(JSON.stringify(methodology)),
+    __ARCHIVE_PREFLIGHT__: JSON.stringify(archivePreflight.outputFiles[0].text),
+  },
 });

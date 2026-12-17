@@ -1,9 +1,10 @@
-import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { zipSync, strFromU8, strToU8 } from 'fflate';
 import { parseDocument, DomUtils } from 'htmlparser2';
 import { check, escape, markdown, plainText, safeUrl, sanitize, string } from './content.mjs';
 
+import { archiveLimit as cap, isDocumentPage, readZip, requireDocumentPages } from './archive-zip.mjs';
+
 const marker = 'lwiki-ro-crate/1';
-const cap = 24 * 1024 * 1024;
 const lines = (content) => content.html ? sanitize(content.html) : content.sections.map(
   s => '<h2>' + escape(s.heading) + '</h2>' + markdown(s.body)).join('');
 const wrap = (title, body, lang) => '<!doctype html><html lang="' + escape(lang) +
@@ -88,20 +89,7 @@ function verifyEntries(raw) {
   });
 }
 export function readArchive(bytes, originTitle) {
-  check(bytes.length && bytes.length <= cap,'Az importcsomag túl nagy vagy üres.',413);
-  let total = 0;
-  let files;
-  try {
-    files = unzipSync(bytes,{filter(file){
-      check(!/(^\/|\\|(^|\/)\.\.(\/|$))/.test(file.name),'Tiltott fájlútvonal az importcsomagban.');
-      total += file.originalSize;
-      check(total <= cap,'Az importcsomag kibontva túl nagy.',413);
-      return /\.(json|html?|md)$/i.test(file.name);
-    }});
-  } catch (error) {
-    if (error.status) throw error;
-    check(false,'A fájl nem olvasható ZIP-csomag.');
-  }
+  const files = readZip(bytes, name=>/\.(json|html?|md)$/i.test(name));
   if (files['lwiki.json']) {
     let value;
     try { value = JSON.parse(strFromU8(files['lwiki.json'])); } catch { check(false,'Sérült LWiki-adatfájl.'); }
@@ -110,9 +98,8 @@ export function readArchive(bytes, originTitle) {
     return { wiki:{ title:string(w.title,140),scope:string(w.scope,8000,0),
       level:string(w.level,500,0),locale:w.locale==='en'?'en':'hu' },entries:verifyEntries(value.entries) };
   }
-  const pages = Object.entries(files).filter(([name])=>/\.(html?|md)$/i.test(name) &&
-    !/(^|\/)index\.html?$/i.test(name));
-  check(pages.length > 0 && pages.length <= 250,'A csomagban 1–250 HTML- vagy Markdown-oldal szükséges.');
+  const pages = Object.entries(files).filter(([name])=>isDocumentPage(name));
+  requireDocumentPages(pages.length);
   const entries = pages.map(([key,bytes])=>{
     const raw = strFromU8(bytes);
     const isMarkdown = /\.md$/i.test(key);

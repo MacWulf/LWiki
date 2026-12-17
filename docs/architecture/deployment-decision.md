@@ -6,6 +6,10 @@
 
 ChatGPT Sites hosts the web UI, application services and durable workflow, with D1 and R2. Use a Sites-compatible subscription-backed AI integration only after LWiki has a documented, eligible hosted grant. Sites owner authentication has been verified. OpenAI describes a separate process to request remotely hosted plan usage. No hosted LWiki grant was available for the probe. [OpenAI SIWC overview](https://developers.openai.com/siwc/token-sharing-open-source).
 
+On 2026-12-17, OpenAI acknowledged receipt of LWiki's request for hosted Sign in with ChatGPT and ChatGPT plan usage. Access remains pending. Integrate the hosted OAuth flow only from the grant's registered callback, scopes and token-handling contract. Keep authorization per LWiki user, and verify Luna entitlement and usage attribution before releasing the hosted assistant. [LWIK-16](https://wolfprojects.atlassian.net/browse/LWIK-16).
+
+The browser handles the ZIP structure and size checks before uploading imports. Sites still performs authoritative validation and persistence. The browser worker is served by Sites and starts on demand.
+
 A future hosted grant must pass account model discovery, structured outputs, source annotations, explicit usage attribution, concurrency, renewal and durable workflow recovery with `gpt-6-luna`. The production setup must stay within the existing subscription. Reassess future Sites hosting allowances before charging could occur. [Sites usage and cost](https://learn.chatgpt.com/docs/sites/usage-and-cost).
 
 ## Approved fallback

@@ -43,9 +43,10 @@ function tell(message) {
   setTimeout(()=>{if (notice.firstChild===p) notice.replaceChildren();},6500);
 }
 async function api(url,body) {
+  const zip=body instanceof Blob;
   const response = await fetch(url,body===undefined ? {} : { method:'POST',
-    headers:{'content-type':body instanceof ArrayBuffer ? 'application/zip' : 'application/json'},
-    body:body instanceof ArrayBuffer ? body : JSON.stringify(body) });
+    headers:{'content-type':zip ? 'application/zip' : 'application/json'},
+    body:zip ? body : JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw Error(result.error || 'A művelet nem sikerült.');
   return result;
@@ -570,6 +571,20 @@ async function run(id,target=null) {
     if (!target) tell(state.executed ? 'Elkészült feladatok · '+state.executed : 'Nincs futtatható vagy sikeresen befejezett feladat.');
   } finally { work=null;if(route().parts[1]===id) render(); }
 }
+async function inspectImport(file) {
+  let worker;
+  try {
+    worker=new Worker('/archive-preflight.js');
+  } catch { return; }
+  try {
+    const {error}=await new Promise(resolve=>{
+      worker.onmessage=event=>resolve(event.data);
+      worker.onerror=event=>{event.preventDefault();resolve({});};
+      worker.postMessage(file);
+    });
+    if (error) throw Error(error);
+  } finally { worker.terminate(); }
+}
 async function finishImport(progress) {
   while(!progress.done){
     progress=await api('/api/import/'+progress.id,{});
@@ -632,7 +647,8 @@ document.addEventListener('submit',async event=>{
     }
     if (type==='import') {
       if (values.archive.size>24*1024*1024) throw Error('A csomag legfeljebb 24 MB lehet.');
-      const result=await api('/api/import?title='+encodeURIComponent(values.title),await values.archive.arrayBuffer());
+      await inspectImport(values.archive);
+      const result=await api('/api/import?title='+encodeURIComponent(values.title),values.archive);
       await finishImport(result);
     }
   } catch(error) { tell(error.message); }

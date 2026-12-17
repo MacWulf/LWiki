@@ -4,6 +4,8 @@ import { Miniflare } from 'miniflare';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { safeUrl,sanitize } from '../src/content.mjs';
+import { zipSync, strToU8 } from 'fflate';
+import { inspectZip } from '../src/archive-zip.mjs';
 
 let app;
 before(async()=>{
@@ -46,6 +48,17 @@ const content={summary:'A teszt összefoglalója.',sections:[{heading:'Részlete
 async function finish(root,j,response,citations=[]){
   return result(root+'/jobs/'+j.id+'/complete',{lease:j.lease,model:'gpt-6-luna',response,citations});
 }
+test('ZIP preflight accepts importable packages and serves the worker only to signed-in readers',async()=>{
+  assert.doesNotThrow(()=>inspectZip(zipSync({'pages/basic.md':strToU8('# Basic')})));
+  assert.doesNotThrow(()=>inspectZip(zipSync({'lwiki.json':strToU8('{}')})));
+  assert.throws(()=>inspectZip(zipSync({'index.html':strToU8('<title>Index</title>')})),/HTML- vagy Markdown-oldal/);
+  assert.throws(()=>inspectZip(strToU8('not a zip')),/nem olvasható ZIP/);
+  const page=await request('/');
+  assert.match(page.headers.get('content-security-policy'),/worker-src 'self'/);
+  const worker=await request('/archive-preflight.js');
+  assert.match(worker.headers.get('content-type'),/^text\/javascript/);
+  assert.equal((await request('/archive-preflight.js',undefined,null)).status,401);
+});
 test('owner isolation, approved plan, dependent execution, revision and export round trip',async()=>{
   await result('/api/wikis',undefined,401,null);
   assert.match(await (await request('/')).text(), /Személyes tudástár/);
