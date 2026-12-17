@@ -77,7 +77,14 @@ if (-not (Test-LWikiDevice)) {
 }
 
 Write-Host 'Az LWiki AI-eszköz fut. Az eszköz leállításához zárd be ezt az ablakot.'
-if (-not $NoBrowser) { Start-Process $startUrl }
+if (-not $NoBrowser) {
+    Write-Host "A ChatGPT-bejelentkezés címe $startUrl"
+    try {
+        Start-Process -FilePath $startUrl -ErrorAction Stop
+    } catch {
+        Write-Warning 'Az alapértelmezett böngésző nem nyílt meg. Nyisd meg a fenti címet abban a böngészőben, ahol az LWiki nyitva van.'
+    }
+}
 if ($process) {
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) {

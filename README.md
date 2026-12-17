@@ -9,7 +9,7 @@ Az LWiki személyes tudástár és tanulási műhely. A privát Sites kiadásban
 A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A privát Site szolgáltatáskapcsolatával indított eszköz a háttérben veszi át a feladatot, a gyakorlás és a beszélgetés a megnyitott lapon marad. A Luna az adott eszközön futó adapteren át, a felhasználó meglévő ChatGPT-előfizetésével hívható. A tisztán hosztolt AI-út az alkalmazáshoz elérhető OpenAI-jogosultságot igényel.
 
 1. Windows alatt indítsd el az **Inditas.cmd** fájlt az üzemeltető által beállított AI-eszköz mappájából. Az első indítás Node.js 22.12 vagy újabb verziót és Git klienst igényel.
-2. Az indító megnyitja a ChatGPT-bejelentkezést előkészítő lapot az alapértelmezett böngészőben. Az LWiki-t ugyanebben a böngészőprofilban használd. Jelentkezz be a saját ChatGPT-fiókoddal. Ezután az eszköz automatikusan csatlakozik.
+2. Az indító megnyitja a ChatGPT-bejelentkezést előkészítő lapot az alapértelmezett böngészőben. Az LWiki-t ugyanebben a böngészőprofilban használd. Jelentkezz be a saját ChatGPT-fiókoddal. Ezután az eszköz automatikusan csatlakozik. Ha a Windows nem nyitja meg a böngészőt, az indítóablakban megjelenő címet nyisd meg az LWiki böngészőprofiljában.
 3. Az **Asszisztens** panelen a **Küldés** vagy az **Enter** elindítja a kérést. Ha az eszköz még nem fut, a felület az olvasóban jelzi a teendőt és megőrzi a kérést. Sikeres csatlakozáskor a mentett kérés magától folytatódik ugyanabban az olvasólapban.
 4. Új tudástárnál futtasd és hagyd jóvá a tervet. A **Generálás** nézetben indítsd el a feldolgozást.
 
