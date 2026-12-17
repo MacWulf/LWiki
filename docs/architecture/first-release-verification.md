@@ -28,3 +28,7 @@ Direct Sites-side inference still requires a supported LWiki plan-usage grant. T
 The Windows launcher opens the local sign-in flow. The reader no longer uses a Sites heartbeat to infer that its own browser can reach localhost. After that browser profile connects, the original tab resumes the saved request automatically. The local sign-in page also recovers when the OAuth link becomes available after the page loads.
 
 Playwright Chromium passed the cold browser flow against the built Worker and Miniflare D1/R2 with the real local setup HTTP server and a deterministic sign-in and inference fixture. Enter saved the request with the device stopped. Reload retained it, the login link appeared after startup, a second tab activated the device, and a single answer appeared in the original article's right panel. The answer persisted after reload. The fixture used no ChatGPT quota. The separate production Luna test is recorded in [LWIK-62](https://wolfprojects.atlassian.net/browse/LWIK-62).
+
+## 2026-12-17 · LWIK-65
+
+When Windows denies the default-browser launch, `Inditas.cmd` keeps the AI device running and prints the local sign-in URL. A Windows cold start reproduced the denial and Chromium opened the local sign-in page after the fix. The user subsequently confirmed that the updated setup was working. [Fix commit](https://github.com/MacWulf/LWiki/commit/21782405b6d56e5ab0c1cc1393c634a5a074315b) · [LWIK-65](https://wolfprojects.atlassian.net/browse/LWIK-65).
