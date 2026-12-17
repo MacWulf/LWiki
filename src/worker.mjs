@@ -121,8 +121,18 @@ export default {
     const identity = env.LWIKI_DEV_OWNER || request.headers.get('oai-authenticated-user-id');
     const url = new URL(request.url);
     try {
+      if (env.LWIKI_LOCAL_DEVICE_KEY) {
+        check(url.hostname === '127.0.0.1','Érvénytelen helyi LWiki-cím.',403);
+      }
       if (['/api/device','/api/device-worker'].includes(url.pathname)) {
-        return await exchange(request,url,env,identity?await hash(identity):null);
+        const local = env.LWIKI_DEV_OWNER && url.hostname === '127.0.0.1';
+        const service = url.pathname === '/api/device-worker';
+        if (local && service) {
+          check(env.LWIKI_LOCAL_DEVICE_KEY && request.headers.get('x-lwiki-local-key') === env.LWIKI_LOCAL_DEVICE_KEY,
+            'Érvénytelen helyi eszközkapcsolat.',403);
+        }
+        return await exchange(request,url,env,identity&&!(local&&service)?await hash(identity):null,
+          local ? env.LWIKI_LOCAL_SETUP_URL : undefined);
       }
       if (!identity) return json({error:'Jelentkezz be a privát tudástárhoz.'},401);
       if (url.pathname === '/style.css') return asset(css,'text/css');

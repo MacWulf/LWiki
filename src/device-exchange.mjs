@@ -20,7 +20,7 @@ const requiredKey=value=>{
   return value;
 };
 
-export async function exchange(request, url, env, owner) {
+export async function exchange(request, url, env, owner, setupUrl) {
   const worker=url.pathname==='/api/device-worker';
   check(request.method==='POST','Nem támogatott AI-eszköz művelet.',405);
   if (!worker) {
@@ -101,7 +101,8 @@ export async function exchange(request, url, env, owner) {
     const setup=link?await stmt('SELECT 1 FROM ai_setup_state WHERE device=? AND seen>=?',link.id,t-activeSeconds).first():
       await stmt('SELECT 1 FROM ai_device d LEFT JOIN ai_setup_state s ON s.device=d.id '+
         'WHERE (d.owner IS NULL OR d.owner=?) AND (d.seen>=? OR s.seen>=?) LIMIT 1',owner,t-activeSeconds,t-activeSeconds).first();
-    return json({connected:Boolean(link),online:Boolean(link&&link.seen>=t-activeSeconds),setupAvailable:Boolean(setup)});
+    return json({connected:Boolean(link),online:Boolean(link&&link.seen>=t-activeSeconds),setupAvailable:Boolean(setup),
+      ...(setupUrl ? { setupUrl } : {})});
   }
   if (input.action==='disconnect') {
     if (browser) await stmt('DELETE FROM ai_browser WHERE id=? AND owner=?',browser,owner).run();

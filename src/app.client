@@ -7,6 +7,7 @@ const kinds = {plan:'Tudástárterv',article:'Szócikk',ask:'Asszisztens',edit:'
 let sequence = 0;
 let pairing=false;
 let deviceConnected=false;
+let deviceSetupUrl;
 let deviceWatch;
 let deviceStatusRequest;
 sessionStorage.removeItem('lwiki.device');
@@ -65,14 +66,22 @@ async function sitesDevice(body) {
 function checkDevice() {
   deviceStatusRequest ||= api('/api/device',{action:'status'}).then(state=>{
     deviceConnected=state.connected;
+    deviceSetupUrl=state.setupUrl;
     pairing=state.online;
   }).finally(()=>{deviceStatusRequest=null;});
   return deviceStatusRequest;
 }
 function missDevice() {
+  if(deviceSetupUrl) return 'Jelentkezz be a ChatGPT-fiókoddal az AI használatához. Jóváhagyás után visszatérsz ide.';
   return (deviceConnected?'Indítsd újra':'Indítsd el')+' az LWiki AI-eszközt az Inditas.cmd fájllal. A bejelentkezést abban a böngészőben fejezd be, ahol az LWiki nyitva van.';
 }
 function setupActions() {
+  if(deviceSetupUrl) {
+    const url=new URL(deviceSetupUrl);
+    url.searchParams.set('start','1');
+    url.searchParams.set('return',location.hash||'#/');
+    return link('Bejelentkezés a ChatGPT-be',url.href,'button primary');
+  }
   return button('Kapcsolat ellenőrzése','device-check','quiet');
 }
 function route() {
@@ -516,6 +525,7 @@ async function initializeReader() {
       const state=await api('/api/device',{action:'activate',ticket:query.get('ticket')});
       deviceConnected=state.connected;
       pairing=state.online;
+      await checkDevice();
       tell('AI-eszköz csatlakoztatva ehhez a böngészőhöz.');
     } else await checkDevice();
   } catch(error) {

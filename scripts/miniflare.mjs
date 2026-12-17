@@ -2,7 +2,7 @@ import { Miniflare } from 'miniflare';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-export async function localWorker({ storage, resource, owner, port, host }) {
+export async function localWorker({ storage, resource, owner, port, host, deviceKey, setupUrl }) {
   const entry = 'dist/server/index.js';
   return new Miniflare({
     host,
@@ -24,6 +24,8 @@ export async function localWorker({ storage, resource, owner, port, host }) {
           DB: { type: 'd1', id: resource },
           BUCKET: { type: 'r2', name: resource },
           ...(owner ? { LWIKI_DEV_OWNER: { type: 'text', value: owner } } : {}),
+          ...(deviceKey ? { LWIKI_LOCAL_DEVICE_KEY: { type: 'text', value: deviceKey } } : {}),
+          ...(setupUrl ? { LWIKI_LOCAL_SETUP_URL: { type: 'text', value: setupUrl } } : {}),
         },
       },
     }],
