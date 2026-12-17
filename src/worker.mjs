@@ -1,3 +1,4 @@
+import { visualsFor } from './visuals.mjs';
 import { store } from './store.mjs';
 import { exchange } from './device-exchange.mjs';
 import { check, escape, hash, json, markdown, safeUrl, sanitize, string } from './content.mjs';
@@ -9,7 +10,7 @@ import page from './index.html';
 import css from './style.css';
 import client from './app.client';
 
-const policy = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 function asset(body,type) {
   return new Response(body,{headers:{ 'content-type':type+'; charset=utf-8','cache-control':'no-store',
     'content-security-policy':policy,'referrer-policy':'no-referrer','x-content-type-options':'nosniff' }});
@@ -37,7 +38,7 @@ function formatArticle(detail, articles) {
   }
   const {content} = detail;
   return { ...detail, content:{ ...content, html:content.html ? sanitize(content.html) : null,
-    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body),anchor:'section-'+(i+1) })),
+    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body)+visualsFor(content,i),anchor:'section-'+(i+1) })),
     exercises:storedExercises(content).map(e=>({question:e.question,html:e.html||render(e.answer),hint:e.hint||'',
       numeric:numericFeedback(e.answer,'0')!==null})) } };
 }

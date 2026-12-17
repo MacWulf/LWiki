@@ -1,3 +1,4 @@
+import { restoreVisuals, visualsFor } from './visuals.mjs';
 import { zipSync, strFromU8, strToU8 } from 'fflate';
 import { parseDocument, DomUtils } from 'htmlparser2';
 import { check, escape, markdown, plainText, safeUrl, sanitize, string } from './content.mjs';
@@ -6,7 +7,7 @@ import { archiveLimit as cap, isDocumentPage, readZip, requireDocumentPages } fr
 
 const marker = 'lwiki-ro-crate/1';
 const lines = (content) => content.html ? sanitize(content.html) : content.sections.map(
-  s => '<h2>' + escape(s.heading) + '</h2>' + markdown(s.body)).join('');
+  (s,i) => '<h2>' + escape(s.heading) + '</h2>' + markdown(s.body) + visualsFor(content,i)).join('');
 const wrap = (title, body, lang) => '<!doctype html><html lang="' + escape(lang) +
   '"><meta charset="utf-8"><title>' + escape(title) + '</title><main><h1>' +
   escape(title) + '</h1>' + body + '</main></html>';
@@ -81,6 +82,8 @@ function verifyEntries(raw) {
           ...(typeof c.html === 'string' ? { html:sanitize(c.html) } : {
             sections:c.sections.slice(0,50).map(s=>({ heading:string(s.heading,140), body:string(s.body,32000) }))
           }),
+          visuals:restoreVisuals(c.visuals,Array.isArray(c.sections)?Math.min(c.sections.length,50):0),
+          visualIssues:Array.isArray(c.visualIssues)?c.visualIssues.slice(0,6).filter(v=>Number.isInteger(v?.section)&&v.section>=0&&v.section<Math.min(c.sections?.length??0,50)&&typeof v.caption==='string').map(v=>({section:v.section,caption:v.caption.slice(0,400)})):[],
           sources:(c.sources ?? []).filter(s=>safeUrl(s.url)).slice(0,100).map(s=>({ title:string(s.title,220),url:safeUrl(s.url) })),
           exercises:(c.exercises ?? []).slice(0,20).map(e=>({ question:string(e.question,2000),answer:string(e.answer,8000) }))
         }};

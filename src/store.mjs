@@ -1,5 +1,6 @@
 import { check, hash, plainText, markdown } from './content.mjs';
 import { method, model, normalize, task } from './provider.mjs';
+import { resolveVisuals } from './visuals.mjs';
 import { conceptLinks, numericFeedback, storedExercises } from './study.mjs';
 const uuid = () => crypto.randomUUID();
 const current = () => Math.floor(Date.now() / 1000);
@@ -133,7 +134,10 @@ export function store(env, owner) {
             const version=input.contextVersion||context.head;
             if (version) {
               const rev = await first('SELECT digest FROM revision WHERE id=? AND article=?',version,context.id);
-              if (rev) input.context = await bodyFor(rev.digest);
+              if (rev) {
+                input.context = await bodyFor(rev.digest);
+                if(input.context.visuals)input.context.visuals=input.context.visuals.map(v=>({...v,asset:{...v.asset,payload:undefined}}));
+              }
             }
           }
         }
@@ -162,6 +166,8 @@ export function store(env, owner) {
         statements.push(stmt("UPDATE wiki SET plan=? WHERE id=? AND status='draft' AND " + guard,JSON.stringify(content),wiki.id,id,receipt));
       }
       if (job.kind === 'article' || job.kind === 'edit') {
+        const requests=content.visualRequests; delete content.visualRequests;
+        Object.assign(content,await resolveVisuals(requests,evidence,BUCKET,owner));
         const digest = await putBody(content);
         const article = await wikiArticle(wiki.id,job.article);
         statements.push(

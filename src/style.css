@@ -181,3 +181,5 @@ dialog.graph-expanded{width:100%;height:100%;max-width:none;max-height:none;inse
   .study-order li{grid-template-columns:1.75rem minmax(0,1fr) auto;gap:.35rem}
   .study-order li .button{padding-inline:.4rem}
 }
+
+.lwiki-visual{margin:1.5rem 0;text-align:center}.lwiki-visual img{display:block;max-width:100%;height:auto;margin:auto;border-radius:4px;background:white}.lwiki-visual figcaption{font-size:.875rem;line-height:1.5;margin-top:.5rem;text-align:left}.visual-warning{border-left:3px solid #b36a12;padding:.5rem .75rem}
