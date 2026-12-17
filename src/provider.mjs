@@ -15,7 +15,7 @@ const ref = object({ title: text, url: text });
 const section = object({ heading: text, body: text });
 const exercise = object({ question: text, answer: text });
 const visual = object({section:number,caption:text,alt:text,required:flag,subject:text,externalSources:array(text),labels:array(object({x:number,y:number,label:text})),kind:text,plot:text,fn:text,min:{type:'number'},max:{type:'number'},xLabel:text,yLabel:text,points:array(object({x:{type:'number'},y:{type:'number'}})),dataSource:text,dataHypothetical:flag,nodes:array(text),edges:array(object({from:number,to:number}))});
-const planItem = object({ title: text, objective: text, prerequisiteIndices: array(number) });
+const planItem = object({ title: text, objective: text, prerequisiteTitles: array(text) });
 const schemas = {
   plan: object({ overview: text, items: array(planItem) }),
   article: object({ summary: text, sections: array(section), sources: array(ref), exercises: array(exercise), visuals:array(visual), removeVisualIds:array(text) }),
@@ -41,23 +41,49 @@ function sources(raw,evidence) {
   const urls = new Map(evidence.map(safeUrl).filter(Boolean).map(url=>[evidenceKey(url),url]));
   return [...urls.entries()].slice(0,20).map(([key,url])=>({ title:titles.get(key)||new URL(url).hostname,url }));
 }
-export function normalize(kind, result, evidence = []) {
-  check(result && typeof result === 'object', 'Hiányos modellválasz.');
-  if (kind === 'plan') {
-    check(Array.isArray(result.items) && result.items.length >= 1 && result.items.length <= 12,
-      'Egy terv 1–12 szócikkből állhat.');
-    const seen = new Set();
-    const items = result.items.map((row, i) => {
-      const title = string(row?.title, 140);
-      const key = title.toLowerCase().normalize('NFC');
-      check(!seen.has(key), 'A terv ismétlődő címet tartalmaz.');
-      seen.add(key);
-      check(Array.isArray(row.prerequisiteIndices) && row.prerequisiteIndices.every(
-        n => Number.isInteger(n) && n >= 0 && n < i), 'Az előfeltételnek meg kell előznie a rá épülő szócikket.');
-      return { title, objective: string(row.objective, 500), prerequisiteIndices: [...new Set(row.prerequisiteIndices)] };
-    });
-    return { overview: string(result.overview, 3000), items };
+const titleKey = title => title.trim().toLowerCase().normalize('NFC');
+
+function normalizePlan(result, generated) {
+  check(Array.isArray(result.items) && result.items.length >= 1 && result.items.length <= 12,
+    'Egy terv 1-12 szócikkből állhat.');
+  const indexByTitle = new Map();
+  const items = result.items.map((row,index)=>{
+    const title = string(row?.title,140);
+    check(!indexByTitle.has(titleKey(title)), 'A terv ismétlődő címet tartalmaz.');
+    indexByTitle.set(titleKey(title),index);
+    return {title,objective:string(row.objective,500)};
+  });
+  const dependencies = result.items.map((row,index)=>{
+    const title = items[index].title;
+    if (generated && Array.isArray(row.prerequisiteTitles)) {
+      return [...new Set(row.prerequisiteTitles.map(name=>{
+        const target = typeof name==='string' ? indexByTitle.get(titleKey(name)) : undefined;
+        check(target!==undefined, 'Nem szerepel a tervben egy előfeltétel ehhez a szócikkhez: '+title+'.');
+        check(target!==index, 'A szócikk saját magára hivatkozik előfeltételként: '+title+'.');
+        return target;
+      }))];
+    }
+    // Older queued model requests and editable plans still use zero-based indices.
+    check(Array.isArray(row.prerequisiteIndices) && row.prerequisiteIndices.every(n=>
+      Number.isInteger(n) && n>=0 && n<(generated?items.length:index)),
+      'Érvénytelen előfeltétel ehhez a szócikkhez: '+title+'.');
+    check(!row.prerequisiteIndices.includes(index), 'A szócikk saját magára hivatkozik előfeltételként: '+title+'.');
+    return [...new Set(row.prerequisiteIndices)];
+  });
+  const order = new Map();
+  while (order.size<items.length) {
+    const next = dependencies.findIndex((requires,index)=>!order.has(index) && requires.every(n=>order.has(n)));
+    check(next!==-1, 'A tudástárterv előfeltételei kört alkotnak.');
+    order.set(next,order.size);
   }
+  return {overview:string(result.overview,3000),items:[...order.keys()].map(index=>({
+    ...items[index],prerequisiteIndices:dependencies[index].map(n=>order.get(n)),
+  }))};
+}
+
+export function normalize(kind, result, evidence = [], {generatedPlan=false} = {}) {
+  check(result && typeof result === 'object', 'Hiányos modellválasz.');
+  if (kind === 'plan') return normalizePlan(result,generatedPlan);
   if (kind==='assess') {
     check(typeof result.correct==='boolean','Hiányos gyakorlási értékelés.');
     return {correct:result.correct&&result.uncertain!==true,uncertain:result.uncertain===true,feedback:string(result.feedback,3000)};
@@ -83,7 +109,7 @@ export function task(wiki, kind, input) {
     ? ['00','01','02','04','08','09','10','13']
     : ['00','01','02','03','04','05','06','07','08','09','10','11','13'];
   const action = {
-    plan: 'Készíts 1–12 szócikkből álló tervet. A prerequisiteIndices nullától indul, kizárólag korábbi elemre mutathat. A cél és az előismeret vezessen, ne egy általános tematikát másolj.',
+    plan: 'Készíts 1–12 szócikkből álló tervet a cél és az előismeret szerint. A prerequisiteTitles mezőbe az adott szócikk közvetlen előfeltételeinek pontos, a tervben szereplő címeit írd. Előfeltétel nélkül adj üres tömböt. Egy szócikk nem lehet önmaga előfeltétele, és a kapcsolatok nem alkothatnak kört. A végén ellenőrizd a címeket és az összes kapcsolatot.',
     article: 'Generálj forrásalapú szócikket az input szerinti témacímhez. Kutass weben, a sources tömbbe csak a tényleges keresési hivatkozások URL-jeit írd. A fejezetek törzse Markdown. A már meglévő szócikkekre a pontos címükkel hivatkozz: [[cím]]. A megoldást röviden vezesd le.',
     ask: 'A beszélgetés nyelvén válaszolj a tudástár és a kijelölt szöveg kontextusában. Ha kétértelmű, hogy magyarázatot vagy módosítást kértek, kérdezz vissza. Válaszod nem módosítja a szócikket; ne állítsd, hogy elvégeztél szerkesztést. Bizonytalan állítást jelölj; a hivatkozáslistába csak a keresés tényleges URL-jeit tedd.',
     edit: 'A kapott aktuális szócikkverziót módosítsd célzottan a felhasználó egyértelmű szerkesztési kérésére. Őrizd meg az érintetlen fejezeteket, gyakorlatokat és forrásokat. Importált HTML-t szükség esetén tartalomhűen alakíts Markdown fejezetekké. Futtasd a vonatkozó önellenőrzést. A szócikk teljes új változatát add vissza; csak annak tartalmát szerkesztheted.',

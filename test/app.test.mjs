@@ -58,6 +58,34 @@ test('ZIP preflight accepts importable packages and serves the worker only to si
   assert.match(worker.headers.get('content-type'),/^text\/javascript/);
   assert.equal((await request('/archive-preflight.js',undefined,null)).status,401);
 });
+test('generated plan rejects self references and cycles, then orders a valid retry without losing dependencies',async()=>{
+  const {id}=await result('/api/wikis',{title:'Függőségek',scope:'Tervezési regresszió',locale:'hu'},201);
+  const root='/api/wikis/'+id;
+  const names=['Alkalmazás','Közös alap','Másik alap'];
+  const row=(i, prerequisites)=>({title:names[i],objective:names[i],prerequisiteTitles:prerequisites});
+  const p=await result(root+'/jobs/claim',{});
+  assert.ok(p.request.schema.properties.items.items.properties.prerequisiteTitles);
+  const invalid=async items=>result(root+'/jobs/'+p.id+'/complete',{
+    lease:p.lease,model:'gpt-6-luna',response:{overview:'Terv',items},
+  },400);
+  assert.match((await invalid([row(0,[names[0]])])).error,/saját magára/);
+  assert.match((await invalid([row(0,[names[1]]),row(1,[names[0]])])).error,/kört alkotnak/);
+  assert.match((await invalid([row(0,['Ismeretlen'])])).error,/Nem szerepel/);
+  await result(root+'/jobs/'+p.id+'/fail',{lease:p.lease,error:'Tesztelt tervezési hiba'});
+  assert.equal((await result(root)).wiki.plan,null);
+  await result(root+'/jobs/'+p.id+'/retry',{});
+  const retry=await result(root+'/jobs/claim',{id:p.id});
+  await finish(root,retry,{overview:'Átrendezhető terv',items:[
+    row(0,[names[1],names[2]]),row(1,[]),row(2,[names[1]]),
+  ]});
+  const saved=(await result(root)).wiki.plan;
+  assert.deepEqual(saved.items.map(item=>item.title),[names[1],names[2],names[0]]);
+  assert.deepEqual(saved.items.map(item=>item.prerequisiteIndices),[[],[0],[0,1]]);
+  await result(root+'/plan',{plan:saved,approve:true});
+  const first=await result(root+'/jobs/claim',{});
+  assert.equal(JSON.parse(first.request.input).task.title,names[1]);
+  assert.equal(await result(root+'/jobs/claim',{}),null);
+});
 test('owner isolation, approved plan, dependent execution, revision and export round trip',async()=>{
   await result('/api/wikis',undefined,401,null);
   assert.match(await (await request('/')).text(), /Személyes tudástár/);

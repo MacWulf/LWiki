@@ -158,7 +158,7 @@ export function store(env, owner) {
       const priorEvidence=prior||(job.kind==='ask'&&input.contextVersion?
         (await this.article(wiki,input.contextArticle,input.contextVersion)).content:null);
       if(priorEvidence)evidence.push(...(priorEvidence.sources??[]).map(source=>source.url));
-      const content = normalize(job.kind==='edit'?'article':job.kind,result.response,evidence);
+      const content = normalize(job.kind==='edit'?'article':job.kind,result.response,evidence,{generatedPlan:job.kind==='plan'});
       const receipt = uuid();
       const guard = "EXISTS (SELECT 1 FROM job WHERE id=? AND status='completed' AND lease=?)";
       const history=job.kind==='edit'?{version:receipt,previous:base}:['ask','assess'].includes(job.kind)?content:null;

@@ -719,7 +719,10 @@ document.addEventListener('click',async event=>{
     if(action==='reader-panel') return toggleReaderPanel(button,target);
     if(action==='jump') return jumpToReaderHeading(button.dataset.heading);
     if(action==='import-next') return await finishImport({id:target,done:false});
-    if(action==='retry') await api(wikiApi(id,'/jobs/'+target+'/retry'),{});
+    if(action==='retry') {
+      await api(wikiApi(id,'/jobs/'+target+'/retry'),{});
+      return await run(id,target);
+    }
     if(action==='remove'){
       if(!confirm('Törlöd ezt a tudástárat a könyvtárból?'))return;
       await api(wikiApi(id,'/remove'),{confirm:true});return go('#/');
