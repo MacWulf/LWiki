@@ -2,9 +2,17 @@
 
 Az LWiki személyes tudástár és tanulási műhely. A privát Sites kiadásban tudástárat hozhatsz létre, jóváhagyhatod a tervét, majd kereshető és verziózott szócikkekben olvashatod az eredményt. Az olvasó a [design handoff](docs/design/LWiki-v1-design-handoff-v1.1.html) alapján készült.
 
+A tudástár **Asszisztens** nézetében a **Változtatás megtervezése** gombbal kérhetsz új szócikkeket és célzott módosításokat. Meglévő válasz alatt a **Változtatási terv készítése ebből** gombbal indulhatsz. A terv megmutatja a változtatásokat, a jóváhagyás után pedig a **Generálás** nézetben követheted őket. A módosított szócikkek korábbi verziói elérhetők maradnak.
+
 [Privát LWiki](https://lwiki.cosmicgiant128.chatgpt.site/)
 
-## AI csatlakoztatása
+## Helyi LWiki Windows alatt
+
+Indítsd el az `LWiki-Inditas.cmd` fájlt a projekt gyökeréből. Az indító a teljes LWiki könyvtárat nyitja meg a `http://127.0.0.1:5524/` címen. Ha a böngésző nem nyílik meg, nyisd meg a parancsablakban kiírt címet a Windows-böngésződben. Hagyd futva az indítót a használat idejére.
+
+Nyiss meg egy tudástárat, és indítsd el az AI-műveletet. A felület bejelentkezést kér a ChatGPT-fiókoddal, majd visszatér az eredeti tudástárhoz és folytatja a várt műveletet. A helyi D1- és R2-adatok a gépen megmaradnak a következő indításhoz. A helyi és a privát Sites kiadás között a tudástár az export/import funkcióval vihető át.
+
+## AI csatlakoztatása a privát Sites kiadásban
 
 A Sites futtatja a felületet, a D1/R2 tárolást és a feladatkezelést. A privát Site szolgáltatáskapcsolatával indított eszköz a háttérben veszi át a feladatot, a gyakorlás és a beszélgetés a megnyitott lapon marad. A Luna az adott eszközön futó adapteren át, a felhasználó meglévő ChatGPT-előfizetésével hívható. A tisztán hosztolt AI-út az alkalmazáshoz elérhető OpenAI-jogosultságot igényel.
 

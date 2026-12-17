@@ -43,7 +43,7 @@ export function deviceServer({origin,code,run,ready}) {
       }
       let job;
       try{job=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{throw fail(400,'Érvénytelen AI-kérés.');}
-      if (!['plan','article','ask','edit','assess'].includes(job?.kind) || job.model!=='gpt-6-luna' ||
+      if (!['plan','article','ask','edit','assess','wiki_change'].includes(job?.kind) || job.model!=='gpt-6-luna' ||
           typeof job.input!=='string' || typeof job.instructions!=='string' ||
           job.schema?.type!=='object' || job.schema.additionalProperties!==false) {
         throw fail(400,'A kért művelet vagy modell nem támogatott.');

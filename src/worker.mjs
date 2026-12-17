@@ -1,3 +1,4 @@
+import { visualsFor } from './visuals.mjs';
 import { store } from './store.mjs';
 import { exchange } from './device-exchange.mjs';
 import { check, escape, hash, json, markdown, safeUrl, sanitize, string } from './content.mjs';
@@ -9,7 +10,7 @@ import page from './index.html';
 import css from './style.css';
 import client from './app.client';
 
-const policy = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 function asset(body,type) {
   return new Response(body,{headers:{ 'content-type':type+'; charset=utf-8','cache-control':'no-store',
     'content-security-policy':policy,'referrer-policy':'no-referrer','x-content-type-options':'nosniff' }});
@@ -36,8 +37,8 @@ function formatArticle(detail, articles) {
     return html;
   }
   const {content} = detail;
-  return { ...detail, content:{ ...content, html:content.html ? sanitize(content.html) : null,
-    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body),anchor:'section-'+(i+1) })),
+  return { ...detail, content:{ ...content, visuals:undefined, html:content.html ? sanitize(content.html) : null,
+    sections:(content.sections ?? []).map((s,i)=>({ heading:s.heading,html:render(s.body)+visualsFor(content,i,true),anchor:'section-'+(i+1) })),
     exercises:storedExercises(content).map(e=>({question:e.question,html:e.html||render(e.answer),hint:e.hint||'',
       numeric:numericFeedback(e.answer,'0')!==null})) } };
 }
@@ -90,6 +91,9 @@ async function api(request,url,data) {
   else if (sub === 'jobs' && child && action === 'complete') await data.complete(wiki,child,body);
   else if (sub === 'jobs' && child && action === 'fail') await data.fail(wiki,child,string(body.lease,80),string(body.error,1000));
   else if (sub === 'jobs' && child && action === 'retry') await data.retry(wiki,child);
+  else if (sub === 'changes' && child && action === 'approve') return json(await data.approveChange(wiki,child));
+  else if (sub === 'changes' && !child) return json(await data.proposeChange(wiki,string(body.question??'',1600,0),
+    body.basedOn?string(body.basedOn,80):null),201);
   else if (sub === 'ask') return json(await data.ask(wiki,body.article?string(body.article,80):null,
     body.version?string(body.version,80):null,string(body.question,1600),string(body.selection??'',1600,0),body.edit===true),201);
   else if (sub === 'assess') {
@@ -120,8 +124,18 @@ export default {
     const identity = env.LWIKI_DEV_OWNER || request.headers.get('oai-authenticated-user-id');
     const url = new URL(request.url);
     try {
+      if (env.LWIKI_LOCAL_DEVICE_KEY) {
+        check(url.hostname === '127.0.0.1','Érvénytelen helyi LWiki-cím.',403);
+      }
       if (['/api/device','/api/device-worker'].includes(url.pathname)) {
-        return await exchange(request,url,env,identity?await hash(identity):null);
+        const local = env.LWIKI_DEV_OWNER && url.hostname === '127.0.0.1';
+        const service = url.pathname === '/api/device-worker';
+        if (local && service) {
+          check(env.LWIKI_LOCAL_DEVICE_KEY && request.headers.get('x-lwiki-local-key') === env.LWIKI_LOCAL_DEVICE_KEY,
+            'Érvénytelen helyi eszközkapcsolat.',403);
+        }
+        return await exchange(request,url,env,identity&&!(local&&service)?await hash(identity):null,
+          local ? env.LWIKI_LOCAL_SETUP_URL : undefined);
       }
       if (!identity) return json({error:'Jelentkezz be a privát tudástárhoz.'},401);
       if (url.pathname === '/style.css') return asset(css,'text/css');

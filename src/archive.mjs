@@ -1,3 +1,4 @@
+import { restoreVisuals, visualsFor } from './visuals.mjs';
 import { zipSync, strFromU8, strToU8 } from 'fflate';
 import { parseDocument, DomUtils } from 'htmlparser2';
 import { check, escape, markdown, plainText, safeUrl, sanitize, string } from './content.mjs';
@@ -6,7 +7,7 @@ import { archiveLimit as cap, isDocumentPage, readZip, requireDocumentPages } fr
 
 const marker = 'lwiki-ro-crate/1';
 const lines = (content) => content.html ? sanitize(content.html) : content.sections.map(
-  s => '<h2>' + escape(s.heading) + '</h2>' + markdown(s.body)).join('');
+  (s,i) => '<h2>' + escape(s.heading) + '</h2>' + markdown(s.body) + visualsFor(content,i)).join('');
 const wrap = (title, body, lang) => '<!doctype html><html lang="' + escape(lang) +
   '"><meta charset="utf-8"><title>' + escape(title) + '</title><main><h1>' +
   escape(title) + '</h1>' + body + '</main></html>';
@@ -33,7 +34,7 @@ export async function exportWiki(data,wiki,format) {
       const path='articles/'+article.id+ext;
       const body='<p>'+escape(content.summary)+'</p>'+lines(content);
       output[path]=strToU8(format==='markdown'?'# '+article.title+'\n\n'+content.summary+
-        '\n\n'+(content.html?plainText(content.html):content.sections.map(s=>'## '+s.heading+'\n\n'+s.body).join('\n\n')):
+        '\n\n'+(content.html?plainText(content.html):content.sections.map((s,i)=>'## '+s.heading+'\n\n'+s.body+'\n\n'+visualsFor(content,i)).join('\n\n')):
         wrap(article.title,body,wiki.locale));
       length+=output[path].length;
       check(length<=cap,'A kért export túl nagy.',413);
@@ -76,11 +77,16 @@ function verifyEntries(raw) {
       revisions:entry.revisions.map(rev=>{
         const c = rev.content;
         check(c && (typeof c.html === 'string' || Array.isArray(c.sections)),'Hiányos importtartalom.');
+        const visuals=restoreVisuals(c.visuals,Array.isArray(c.sections)?Math.min(c.sections.length,50):0);
+        check(c.visuals===undefined||(Array.isArray(c.visuals)&&visuals.length===c.visuals.length),
+          'Az importcsomag sérült vagy nem támogatott vizuális elemet tartalmaz.');
         return { model:string(rev.model,120),method:string(rev.method,120),content:{
           summary:string(c.summary ?? '',3000,0),
           ...(typeof c.html === 'string' ? { html:sanitize(c.html) } : {
             sections:c.sections.slice(0,50).map(s=>({ heading:string(s.heading,140), body:string(s.body,32000) }))
           }),
+          visuals,
+          visualIssues:Array.isArray(c.visualIssues)?c.visualIssues.slice(0,6).filter(v=>Number.isInteger(v?.section)&&v.section>=0&&v.section<Math.min(c.sections?.length??0,50)&&typeof v.caption==='string').map(v=>({section:v.section,caption:v.caption.slice(0,400)})):[],
           sources:(c.sources ?? []).filter(s=>safeUrl(s.url)).slice(0,100).map(s=>({ title:string(s.title,220),url:safeUrl(s.url) })),
           exercises:(c.exercises ?? []).slice(0,20).map(e=>({ question:string(e.question,2000),answer:string(e.answer,8000) }))
         }};
