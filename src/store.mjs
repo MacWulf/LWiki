@@ -70,7 +70,8 @@ export function store(env, owner) {
             if (!input) return job;
             const data=JSON.parse(input);
             return {...job,message:job.kind==='assess'?data.answer:data.question??data.instruction,
-              context:data.contextArticle,revision:data.contextVersion,exercise:data.exercise,assisted:data.assisted};
+              context:data.contextArticle,revision:data.contextVersion,exercise:data.exercise,assisted:data.assisted,
+              waitForArticles:data.waitForArticles};
           }),
         positions: await all('SELECT mode,article,version,point FROM study_position WHERE owner=? AND wiki=?',owner,wiki.id),
         confidence: await all('SELECT article,level FROM study_confidence WHERE owner=? AND wiki=?',owner,wiki.id),

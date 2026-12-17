@@ -9,6 +9,8 @@ let pairing=false;
 let deviceConnected=false;
 let deviceSetupUrl;
 let deviceWatch;
+let generationWatch;
+let generationMarkup;
 let deviceStatusRequest;
 sessionStorage.removeItem('lwiki.device');
 let work = null;
@@ -142,16 +144,30 @@ function draft(wiki,jobs) {
 }
 function monitor(wiki,articles,jobs) {
   const done=articles.filter(a=>a.head).length;
+  const active=jobs.some(job=>job.status==='running'&&job.expires>Date.now()/1000);
+  const pending=active||jobs.some(job=>job.status==='queued');
+  const byId=new Map(articles.map(article=>[article.id,article]));
   return heading('Tudásbázis generálása',wiki.title,button('Feldolgozás ezen az eszközön','run','primary')+
     (work?.id===wiki.id?button('Leállítás','stop'):'')+button('Frissítés','reload'))+
-    '<section class="surface stack"><div class="row between"><h2>Előrehaladás</h2><span>'+done+' / '+articles.length+' szócikk</span></div>'+
+    '<section class="surface stack"'+(pending?' data-generation-pending':'')+'><div class="row between"><h2>Előrehaladás</h2><span>'+done+' / '+articles.length+' szócikk</span></div>'+
     '<progress aria-label="Elkészült szócikkek" class="progress" max="'+Math.max(1,articles.length)+'" value="'+done+'"></progress>'+
-    '<p class="muted">'+(work?.id===wiki.id?'A böngésző ezen az eszközön dolgozza fel a várakozó feladatokat.':
+    '<p class="muted">'+(work?.id===wiki.id||active?'A tudástár feladatainak feldolgozása folyamatban van.':
       pairing?'Az eszköz csatlakoztatva. A feldolgozás a fenti gombbal indítható.':'Csatlakoztasd a helyi AI-eszközt a várakozó feladatok feldolgozásához.')+'</p>'+
-    rows(jobs.map(j=>'<div class="row between"><strong>'+esc(articles.find(a=>a.id===j.article)?.title||kinds[j.kind])+
-      '</strong>'+status(j.status)+'</div>'+(j.error?'<p class="error">'+esc(j.error)+'</p>':'')+
-      (j.status==='failed'?button('Újrapróbálás','retry:'+j.id):'')+
-      (j.result?'<p>'+esc(JSON.parse(j.result).answer)+'</p>':'')))+'</section>';
+    rows(jobs.map(j=>{
+      const outcome=j.result?JSON.parse(j.result):null;
+      const article=byId.get(j.article);
+      const required=j.status==='queued'?[...new Set([
+        ...JSON.parse(article?.requires||'[]'),...(j.waitForArticles||[]),
+      ])].map(id=>byId.get(id)).filter(item=>item&&!item.head):[];
+      const planState=j.kind==='wiki_change'&&j.status==='completed'?
+        (outcome?.approved?'Terv jóváhagyva':'Terv elkészült'):null;
+      return '<div class="row between"><strong>'+esc(article?.title||kinds[j.kind])+
+        '</strong>'+(planState?'<span class="state completed">'+planState+'</span>':status(j.status))+'</div>'+
+        (required.length?'<p class="small muted">Ezek elkészültére vár: '+esc(required.map(item=>item.title).join(', '))+'</p>':'')+
+        (j.error?'<p class="error">'+esc(j.error)+'</p>':'')+
+        (j.status==='failed'?button('Újrapróbálás','retry:'+j.id):'')+
+        (outcome?.answer?'<p>'+esc(outcome.answer)+'</p>':'');
+    }))+'</section>';
 }
 function overview(w,articles) {
   const current=articles.find(a=>a.head&&!a.done)||articles.find(a=>a.head);
@@ -471,6 +487,13 @@ async function render() {
     }
   } catch(error) { view=empty('A nézet nem tölthető be',error.message)+button('Újrapróbálás','reload'); }
   if (request!==sequence) return;
+  clearTimeout(generationWatch);
+  const generation=parts[0]==='wiki'&&parts[2]==='generation';
+  if (generation&&view.includes(' data-generation-pending')) {
+    generationWatch=setTimeout(()=>{if(location.hash===hash)render();},4000);
+  }
+  if (generation&&displayedHash===hash&&generationMarkup===view) return;
+  generationMarkup=generation?view:null;
   const oldWorkspace=main.querySelector('[data-reader-wiki]');
   const oldPosition=readerReturn||readingPosition(oldWorkspace);
   const navigated=displayedHash!==hash;
@@ -556,12 +579,13 @@ async function initializeReader() {
 async function run(id,target=null) {
   if (!work) await checkDevice();
   if (work) {
-    if (target && work.id===id) work.pending.add(target);
-    else tell('Már fut feldolgozás ezen a böngészőlapon.');
+    if (work.id!==id || work.stop) tell('Már fut feldolgozás ezen a böngészőlapon.');
+    else if (target) work.pending.add(target);
+    else work.drain=true;
     return;
   }
   if (!pairing) return connect({id,target});
-  const state={id,stop:false,executed:0,pending:new Set()};
+  const state={id,stop:false,drain:!target,executed:0,pending:new Set()};
   work=state;
   try {
     const refresh=()=>route().parts[1]===id&&render();
@@ -587,14 +611,17 @@ async function run(id,target=null) {
       }
     }
     if (target) await slot(target);
-    else {
-      await Promise.all([slot(),slot(),slot()]);
-      if (!state.stop && state.executed) await slot();
-    }
-    while (!state.stop && state.pending.size) {
-      const job=state.pending.values().next().value;
-      state.pending.delete(job);
-      await slot(job);
+    while (!state.stop && (state.drain || state.pending.size)) {
+      if (state.pending.size) {
+        const job=state.pending.values().next().value;
+        state.pending.delete(job);
+        await slot(job);
+      } else {
+        state.drain=false;
+        const previous=state.executed;
+        await Promise.all([slot(),slot(),slot()]);
+        if (!state.stop && state.executed>previous) await slot();
+      }
     }
     if (!target) tell(state.executed ? 'Elkészült feladatok · '+state.executed : 'Nincs futtatható vagy sikeresen befejezett feladat.');
   } finally { work=null;if(route().parts[1]===id) render(); }

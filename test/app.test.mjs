@@ -127,6 +127,24 @@ test('approved wiki changes append dependent articles and edit an existing revis
   assert.equal(revised.versions.length,2);
   assert.match(revised.content.sections[0].html,new RegExp(articles[1].id));
 });
+test('wiki changes support more than twelve approved operations in dependency order',async()=>{
+  const {id}=await result('/api/wikis',{title:'Nagyobb bővítés',scope:'Tartós tudástár',locale:'hu'},201);
+  const root='/api/wikis/'+id;
+  await result(root+'/plan',{plan:{overview:'Alap',items:[
+    {title:'Alapok',objective:'Bevezetés',prerequisiteIndices:[]},
+  ]},approve:true});
+  await finish(root,await result(root+'/jobs/claim',{}),content,[url]);
+  const {id:proposal}=await result(root+'/changes',{question:'Kérek tizenhárom új szócikket.'},201);
+  const job=await result(root+'/jobs/claim',{id:proposal});
+  const additions=Array.from({length:13},(_,i)=>({
+    title:'Szócikk '+(i+1),objective:'Szemléltetés',prerequisiteTitles:[i?'Szócikk '+i:'Alapok'],
+  })).reverse();
+  await finish(root,job,{summary:'Tizenhárom szócikk terve',additions,edits:[]});
+  assert.deepEqual(await result(root+'/changes/'+proposal+'/approve',{}),{added:13,edited:0});
+  const first=await result(root+'/jobs/claim',{});
+  assert.equal(JSON.parse(first.request.input).task.title,'Szócikk 1');
+  assert.equal(await result(root+'/jobs/claim',{}),null);
+});
 test('wiki changes can use a prior suggestion and reject approval after an article changes',async()=>{
   const {id}=await result('/api/wikis',{title:'Bővítés',scope:'Tartós tudástár',locale:'hu'},201);
   const root='/api/wikis/'+id;

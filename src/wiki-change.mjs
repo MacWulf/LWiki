@@ -1,10 +1,12 @@
 import { check, string } from './content.mjs';
 
 const key = title => title.trim().toLowerCase().normalize('NFC');
+export const MAX_WIKI_CHANGE_OPERATIONS = 32;
 
 export function normalizeWikiChange(result, catalog) {
-  check(Array.isArray(result?.additions) && Array.isArray(result?.edits) &&
-    result.additions.length + result.edits.length <= 12, 'Egy tervben legfeljebb 12 művelet lehet.');
+  check(Array.isArray(result?.additions) && Array.isArray(result?.edits), 'A változtatási terv műveletei hiányoznak.');
+  check(result.additions.length + result.edits.length <= MAX_WIKI_CHANGE_OPERATIONS,
+    'Egy tervben legfeljebb '+MAX_WIKI_CHANGE_OPERATIONS+' művelet lehet.');
   const existing = new Map();
   for (const article of catalog) {
     const name=key(article.title);
