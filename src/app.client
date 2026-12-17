@@ -560,6 +560,10 @@ async function run(id,target=null) {
           const outcome=await sitesDevice(j.request);
           await api(wikiApi(id,'/jobs/'+j.id+'/complete'),{ lease:j.lease,...outcome });
           state.executed++;
+          const currentRoute=route().parts;
+          if (j.request.kind==='plan' && currentRoute[1]===id && currentRoute[2]==='generation') {
+            go(wikiPath(id));
+          }
         } catch(error) {
           await api(wikiApi(id,'/jobs/'+j.id+'/fail'),{ lease:j.lease,error:error.message.slice(0,950) }).catch(()=>{});
           if (error.message.includes('eszközadapter')) state.stop=true;
